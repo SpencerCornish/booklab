@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	emailsvc "github.com/spencercornish/booklab/internal/email"
 	"github.com/spencercornish/booklab/internal/db"
+	emailsvc "github.com/spencercornish/booklab/internal/email"
 	"github.com/spencercornish/booklab/internal/stripe/stripetest"
 )
 

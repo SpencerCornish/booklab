@@ -39,8 +39,10 @@ export interface PublicSettings {
 export interface SecretLinkSettings {
   enabled: boolean
   allow_outside_hours: boolean
-  token: string | null
-  url: string | null
+  // Read-only: issued by the enable-time bootstrap / rotate endpoint. The
+  // settings PUT must not send them back (the server's JSON decoder is strict).
+  token?: string | null
+  url?: string | null
 }
 
 /** GET /api/secret-link/verify — valid is false for disabled/mismatched tokens. */

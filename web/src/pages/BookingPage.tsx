@@ -123,7 +123,7 @@ export default function BookingPage() {
         {isSecretLink ? (
           // Link mode renders no Stripe wrapper at all — the payment code path
           // is provably absent rather than merely hidden.
-          <BookingForm
+          <BookingFormCore
             settings={settings}
             isSecretLink
             secretToken={secretToken!}
@@ -131,7 +131,7 @@ export default function BookingPage() {
           />
         ) : (
           <Elements stripe={getStripePromise()}>
-            <BookingForm settings={settings} isSecretLink={false} />
+            <PaidBookingForm settings={settings} />
           </Elements>
         )}
       </div>
@@ -215,19 +215,30 @@ function NewCustomerNotice({ restriction }: { restriction: NewCustomerRestrictio
   )
 }
 
-function BookingForm({
+// The Stripe hooks throw outside an <Elements> provider, so they live in this
+// paid-only wrapper. Link mode renders BookingFormCore directly, with no
+// Stripe script, provider, or hooks anywhere in the tree.
+function PaidBookingForm(props: { settings: PublicSettings }) {
+  const stripe = useStripe()
+  const elements = useElements()
+  return <BookingFormCore {...props} isSecretLink={false} stripeApi={{ stripe, elements }} />
+}
+
+function BookingFormCore({
   settings,
   isSecretLink,
   secretToken,
   linkAnyHours,
+  stripeApi,
 }: {
   settings: PublicSettings
   isSecretLink: boolean
   secretToken?: string
   linkAnyHours?: boolean
+  stripeApi?: { stripe: ReturnType<typeof useStripe>; elements: ReturnType<typeof useElements> }
 }) {
-  const stripe = useStripe()
-  const elements = useElements()
+  const stripe = stripeApi?.stripe ?? null
+  const elements = stripeApi?.elements ?? null
 
   const today = format(new Date(), 'yyyy-MM-dd')
   const [date, setDate] = useState(today)

@@ -61,6 +61,17 @@ export default function AdminSettings() {
       setError('Set both new customer restriction dates, or clear the restriction.')
       return
     }
+    // The secret link's token/url are read-only (issued by bootstrap/rotate);
+    // the save only carries the writable flags.
+    if (payload.secret_link) {
+      payload = {
+        ...payload,
+        secret_link: {
+          enabled: payload.secret_link.enabled,
+          allow_outside_hours: payload.secret_link.allow_outside_hours,
+        },
+      }
+    }
 
     setSaving(true)
     try {
