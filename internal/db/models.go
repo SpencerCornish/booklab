@@ -88,6 +88,7 @@ type Settings struct {
 	SecretLinkEnabled       bool            `json:"secret_link_enabled"`
 	SecretLinkToken         *string         `json:"secret_link_token"`
 	SecretLinkAnyHours      bool            `json:"secret_link_any_hours"`
+	DisplayRefreshMinutes   int32           `json:"display_refresh_minutes"`
 }
 
 type AdminUser struct {

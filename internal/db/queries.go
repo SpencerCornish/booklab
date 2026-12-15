@@ -32,7 +32,7 @@ func (q *Queries) GetSettings(ctx context.Context) (*Settings, error) {
 		auto_charge_delay_minutes, referral_sources, terms_content, privacy_content,
 		new_customer_block_start, new_customer_block_end, new_customer_block_message, min_lead_hours,
 		new_user_gate_enabled, new_user_gate_question, new_user_gate_schedule,
-		secret_link_enabled, secret_link_token, secret_link_any_hours
+		secret_link_enabled, secret_link_token, secret_link_any_hours, display_refresh_minutes
 		FROM settings WHERE id = 1`)
 	return scanSettings(row)
 }
@@ -64,6 +64,7 @@ type UpdateSettingsParams struct {
 	NewUserGateSchedule     *[]NewUserWindow
 	SecretLinkEnabled       *bool
 	SecretLinkAnyHours      *bool
+	DisplayRefreshMinutes   *int32
 }
 
 func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*Settings, error) {
@@ -95,7 +96,8 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 			new_user_gate_question      = COALESCE($21, new_user_gate_question),
 			new_user_gate_schedule      = COALESCE(($22::text)::jsonb, new_user_gate_schedule),
 			secret_link_enabled         = COALESCE($23, secret_link_enabled),
-			secret_link_any_hours       = COALESCE($24, secret_link_any_hours)
+			secret_link_any_hours       = COALESCE($24, secret_link_any_hours),
+			display_refresh_minutes     = COALESCE($25, display_refresh_minutes)
 		WHERE id = 1
 		RETURNING id, resource_name, hourly_rate_cents, currency, timezone,
 			bookable_start, bookable_end, min_hours, max_hours, reminder_hours_before,
@@ -103,7 +105,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 			terms_content, privacy_content,
 			new_customer_block_start, new_customer_block_end, new_customer_block_message, min_lead_hours,
 			new_user_gate_enabled, new_user_gate_question, new_user_gate_schedule,
-			secret_link_enabled, secret_link_token, secret_link_any_hours`,
+			secret_link_enabled, secret_link_token, secret_link_any_hours, display_refresh_minutes`,
 		p.ResourceName, p.HourlyRateCents, p.Currency, p.Timezone,
 		p.BookableStart, p.BookableEnd, p.MinHours, p.MaxHours, p.ReminderHoursBefore,
 		p.NotificationEmails, p.AutoChargeDelayMinutes, p.ReferralSources,
@@ -111,7 +113,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 		p.NewCustomerBlockSet, p.NewCustomerBlockStart, p.NewCustomerBlockEnd, p.NewCustomerBlockMessage,
 		p.MinLeadHours,
 		p.NewUserGateEnabled, p.NewUserGateQuestion, scheduleParam,
-		p.SecretLinkEnabled, p.SecretLinkAnyHours,
+		p.SecretLinkEnabled, p.SecretLinkAnyHours, p.DisplayRefreshMinutes,
 	)
 	return scanSettings(row)
 }
@@ -130,7 +132,7 @@ func (q *Queries) SetSecretLinkToken(ctx context.Context, token string) (*Settin
 			terms_content, privacy_content,
 			new_customer_block_start, new_customer_block_end, new_customer_block_message, min_lead_hours,
 			new_user_gate_enabled, new_user_gate_question, new_user_gate_schedule,
-			secret_link_enabled, secret_link_token, secret_link_any_hours`, token)
+			secret_link_enabled, secret_link_token, secret_link_any_hours, display_refresh_minutes`, token)
 	return scanSettings(row)
 }
 
@@ -165,6 +167,7 @@ func scanSettings(row pgx.Row) (*Settings, error) {
 		&s.MinLeadHours,
 		&s.NewUserGateEnabled, &s.NewUserGateQuestion, &scheduleRaw,
 		&s.SecretLinkEnabled, &s.SecretLinkToken, &s.SecretLinkAnyHours,
+		&s.DisplayRefreshMinutes,
 	)
 	if err != nil {
 		return nil, err
