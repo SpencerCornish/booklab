@@ -61,6 +61,30 @@ paths:
               schema:
                 $ref: "#/components/schemas/LegalContent"
 
+  /secret-link/verify:
+    get:
+      tags: [public]
+      summary: Check whether a secret booking link token is live
+      description: >
+        Returns a uniform 200 with a `valid` boolean for both valid and invalid
+        tokens (no reason to 404 a probe). When valid, the response carries the
+        resource name and whether the link allows bookings outside regular hours.
+      operationId: verifySecretLink
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: The secret link token to check.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK - `valid` is false for disabled links or token mismatches
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretLinkVerifyResponse"
+
   /availability:
     get:
       tags: [public]
@@ -81,6 +105,15 @@ paths:
           description: Self-reported answer to the pre-schedule question. Only meaningful while the new-user gate is enabled.
           schema:
             type: boolean
+        - name: secret_token
+          in: query
+          required: false
+          description: >
+            Secret studio-link token. When valid, the minimum-notice rule does not
+            apply and, if the link allows it, slots span the full 24-hour day. The
+            X-Secret-Token header is accepted as an alternative transport.
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -113,6 +146,12 @@ paths:
           description: Self-reported answer to the pre-schedule question. Only meaningful while the new-user gate is enabled.
           schema:
             type: boolean
+        - name: secret_token
+          in: query
+          required: false
+          description: Secret studio-link token. When valid, minimum notice does not apply and the link's 24/7 setting decides the daily window.
+          schema:
+            type: string
       responses:
         "200":
           description: OK
@@ -167,8 +206,19 @@ paths:
     post:
       tags: [public]
       summary: Finalize a booking after card confirmation
-      description: Verifies the SetupIntent succeeded, inserts a confirmed booking with payment method on file, and sends confirmation emails.
+      description: >
+        Verifies the SetupIntent succeeded, inserts a confirmed booking with payment method on file, and sends confirmation emails.
+        Alternatively, a valid secret-link token (X-Secret-Token header or secret_token body field) creates a free studio booking:
+        no setup intent, no new-user gate, no new-customer restriction, and no minimum-notice requirement. Free bookings have
+        no idempotency key, so a retry after a succeeded create returns 409 instead of the booking.
       operationId: createBooking
+      parameters:
+        - name: X-Secret-Token
+          in: header
+          required: false
+          description: Secret studio-link token; takes precedence over the body's secret_token field.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -185,7 +235,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "403":
-          description: New-customer restriction applies to this session and the email has no completed booking. The error message is the admin's restriction message.
+          description: New-customer restriction applies to this session and the email has no completed booking. The error message is the admin's restriction message. Never returned for valid secret-link tokens.
           content:
             application/json:
               schema:
@@ -361,7 +411,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/BookingAdmin"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: Invalid amount, or the booking is free (secret-link bookings have no payment method to charge; the message is "free studio booking cannot be charged").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -422,6 +476,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/InsightsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/secret-link/rotate:
+    post:
+      tags: [admin]
+      summary: Rotate the secret booking link token
+      description: >
+        Generates a fresh 64-character hex token and saves it, revoking the
+        previous link immediately. Returns the new token and the full /book/
+        URL built from the server's configured app URL.
+      operationId: adminRotateSecretLink
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, url]
+                properties:
+                  token:
+                    type: string
+                    description: 64 hex characters (32 random bytes).
+                  url:
+                    type: string
+                    description: The booking deep link, {app_url}/book/{token}.
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1053,9 +1136,47 @@ components:
             new_user_gate:
               description: The gate configuration; schedule may be empty even while enabled.
               $ref: "#/components/schemas/NewUserGate"
+            secret_link:
+              description: >
+                Admin-only secret booking link state. Never present in the public
+                settings response — the link's existence is private.
+              oneOf:
+                - $ref: "#/components/schemas/SecretLinkSettings"
+                - type: "null"
             display_refresh_minutes:
               type: integer
               description: How often door-sign displays refresh during bookable hours.
+
+    SecretLinkSettings:
+      type: object
+      required: [enabled, allow_outside_hours, token, url]
+      properties:
+        enabled:
+          type: boolean
+        allow_outside_hours:
+          type: boolean
+          description: When true, link bookings may span the full 24-hour day instead of the configured bookable window.
+        token:
+          type: string
+          nullable: true
+          description: 64 hex characters, or null until the link is first enabled or rotated.
+        url:
+          type: string
+          nullable: true
+          description: The booking deep link, or null when no token is issued.
+
+    SecretLinkVerifyResponse:
+      type: object
+      required: [valid]
+      properties:
+        valid:
+          type: boolean
+        resource_name:
+          type: string
+          description: Present only when valid is true.
+        any_hours:
+          type: boolean
+          description: Present only when valid is true; mirrors the link's allow_outside_hours setting.
 
     LegalContent:
       type: object
@@ -1156,10 +1277,14 @@ components:
 
     CreateBookingRequest:
       type: object
-      required: [setup_intent_id, name, email, start_time, end_time]
+      required: [name, email, start_time, end_time]
+      description: >
+        Paid bookings require setup_intent_id; secret-link bookings require
+        secret_token (or the X-Secret-Token header) instead.
       properties:
         setup_intent_id:
           type: string
+          description: Required for the paid flow; ignored when a valid secret token is presented.
         name:
           type: string
         email:
@@ -1177,7 +1302,10 @@ components:
           format: date-time
         new_user:
           type: boolean
-          description: Self-reported answer to the pre-schedule question. Required while the new-user gate is enabled; ignored otherwise.
+          description: Self-reported answer to the pre-schedule question. Required while the new-user gate is enabled; ignored for secret-link bookings.
+        secret_token:
+          type: string
+          description: Secret studio-link token; books the session free with no card.
 
     PrepareBookingRequest:
       type: object
@@ -1257,6 +1385,9 @@ components:
               type: boolean
               nullable: true
               description: Self-reported answer to the pre-schedule question; null when the gate was disabled or not asked.
+            via_secret_link:
+              type: boolean
+              description: True for free studio bookings created through the secret link; such bookings have no Stripe identifiers and cannot be charged.
 
     UpdateBookingRequest:
       type: object

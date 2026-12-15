@@ -24,9 +24,11 @@ A settings toggle that, when enabled, exposes a **secret link** allowing studio 
 
 ---
 
-## Database Changes (next migration — `018` if `017` lands first)
+## Database Changes (migration `019`)
 
-> **Numbering is contingent, not fixed.** Migrations `015` (prepare attempts), `016` (charge idempotency), and `017` (create attempts) exist as *uncommitted local work* right now (untracked/unstaged in this tree). Use the next contiguous number **at merge time** and coordinate with whoever lands 017. The examples below assume `018`.
+> **Numbering was contingent, not fixed.** Migrations 015–017 were uncommitted
+> local work when this plan was written; by merge time master had also landed
+> `018_displays` (e-ink door signs), so the secret-link schema ships as `019`.
 
 ```sql
 ALTER TABLE settings
