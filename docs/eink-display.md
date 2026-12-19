@@ -18,6 +18,15 @@ It was built for the **Seeed Studio TRMNL 7.5" (OG) DIY Kit** (XIAO ESP32-S3 Plu
   - **Past hours:** drawn lighter.
   - **The current hour:** marked with ◄.
 - **After closing time, or on a closure day:** the timeline switches to the next day with bookable hours.
+- **A day with nothing booked:** if no bookings or partial closures fall within today's hours, the sign switches to a calmer layout:
+  - **The status:** a big **OPEN** with when the room is free until. Before opening it shows **FREE TODAY** and the opening time instead.
+  - **A friendly line:** it changes daily.
+  - **A day bar:** one bar from opening to closing. The part of the day that has passed is shaded, with a marker at the current time.
+  - **A camera illustration.**
+  
+  The first booking made for today switches the sign back to the regular layout on its next check-in.
+
+  The wording is set under **Admin → Displays → Free-day screen**: both headlines, the note, and the list of messages (one per line; the sign rotates through them, one per day). The "Free until" and "Opens" lines are generated from your opening hours. The free-day preview there shows your saved wording even on a day with bookings.
 
 The sign never shows email addresses or full last names. Cancelled bookings never appear.
 

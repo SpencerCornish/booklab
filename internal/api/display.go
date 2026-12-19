@@ -266,7 +266,7 @@ func (s *Server) writeNotClaimed(w http.ResponseWriter, r *http.Request, msg str
 func (s *Server) renderDisplay(r *http.Request, d *db.Display, battery *float32) ([]byte, time.Duration, error) {
 	switch d.Status {
 	case db.DisplayStatusApproved:
-		res, err := s.buildSignForNow(r, battery)
+		res, err := s.buildSignForNow(r, battery, false)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -295,8 +295,9 @@ func pendingNotice(d *db.Display) display.NoticeView {
 	}
 }
 
-// buildSignForNow loads what the sign needs and lays it out.
-func (s *Server) buildSignForNow(r *http.Request, battery *float32) (signResult, error) {
+// buildSignForNow loads what the sign needs and lays it out. forceFreeDay
+// draws the free-day screen whatever is booked (admin preview only).
+func (s *Server) buildSignForNow(r *http.Request, battery *float32, forceFreeDay bool) (signResult, error) {
 	ctx := r.Context()
 	settings, err := s.queries.GetSettings(ctx)
 	if err != nil {
@@ -330,6 +331,7 @@ func (s *Server) buildSignForNow(r *http.Request, battery *float32) (signResult,
 		Closures:     closures,
 		BatteryLow:   battery != nil && *battery > 0 && *battery < lowBatteryVolts,
 		OpenInterval: time.Duration(max(settings.DisplayRefreshMinutes, 1)) * time.Minute,
+		ForceFreeDay: forceFreeDay,
 	}), nil
 }
 
@@ -479,9 +481,10 @@ func (s *Server) handleAdminDeleteDisplay(w http.ResponseWriter, r *http.Request
 }
 
 // handleAdminDisplayPreview renders the sign as an approved display would see
-// it right now, so admins can check it without hardware.
+// it right now, so admins can check it without hardware. ?screen=free shows
+// the free-day screen even if today has bookings, to preview its wording.
 func (s *Server) handleAdminDisplayPreview(w http.ResponseWriter, r *http.Request) {
-	res, err := s.buildSignForNow(r, nil)
+	res, err := s.buildSignForNow(r, nil, r.URL.Query().Get("screen") == "free")
 	if err != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "failed to build preview", err)
 		return

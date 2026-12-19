@@ -10,7 +10,7 @@ import {
   adminUpdateSettings,
   ApiError,
 } from '../lib/api'
-import type { Display, DisplayStatus } from '../lib/types'
+import type { Display, DisplayStatus, Settings } from '../lib/types'
 
 const statusStyles: Record<DisplayStatus, string> = {
   pending: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -237,6 +237,147 @@ function RefreshSetting() {
   )
 }
 
+type FreeDayText = {
+  headline: string
+  preopen: string
+  note: string
+  messages: string // one per line
+}
+
+const inputClass =
+  'w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
+
+function FreeDayTextSetting({ onSaved }: { onSaved: () => void }) {
+  const [form, setForm] = useState<FreeDayText | null>(null)
+  const [saved, setSaved] = useState<FreeDayText | null>(null)
+  const [status, setStatus] = useState<{ error?: string; ok?: boolean }>({})
+  const [previewURL, setPreviewURL] = useState(() => adminDisplayPreviewURL('free'))
+
+  const fromSettings = (s: Settings): FreeDayText => ({
+    headline: s.display_free_headline,
+    preopen: s.display_free_preopen_headline,
+    note: s.display_free_note,
+    messages: s.display_free_messages.join('\n'),
+  })
+
+  useEffect(() => {
+    adminGetSettings()
+      .then((s) => {
+        const t = fromSettings(s)
+        setForm(t)
+        setSaved(t)
+      })
+      .catch(console.error)
+  }, [])
+
+  if (form === null || saved === null) return null
+
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved)
+  const set = (k: keyof FreeDayText) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    setForm({ ...form, [k]: e.target.value })
+    setStatus({})
+  }
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setStatus({})
+    try {
+      const s = await adminUpdateSettings({
+        display_free_headline: form.headline,
+        display_free_preopen_headline: form.preopen,
+        display_free_note: form.note,
+        display_free_messages: form.messages.split('\n'),
+      })
+      const t = fromSettings(s)
+      setForm(t)
+      setSaved(t)
+      setStatus({ ok: true })
+      setPreviewURL(adminDisplayPreviewURL('free'))
+      onSaved()
+    } catch (err) {
+      setStatus({ error: err instanceof ApiError ? err.message : 'Save failed' })
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-medium text-gray-800">Free-day screen</h2>
+        <p className="text-xs text-gray-500 mt-1">
+          Shown instead of the hourly schedule when nothing is booked today. The line under the headline (&ldquo;Free
+          until 6:00 PM&rdquo;) and the day bar are filled in automatically.
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="free-headline" className="block text-xs font-medium text-gray-600 mb-1">
+            Headline while open
+          </label>
+          <input id="free-headline" type="text" required maxLength={24} value={form.headline} onChange={set('headline')} className={inputClass} />
+        </div>
+        <div>
+          <label htmlFor="free-preopen" className="block text-xs font-medium text-gray-600 mb-1">
+            Headline before opening
+          </label>
+          <input id="free-preopen" type="text" required maxLength={24} value={form.preopen} onChange={set('preopen')} className={inputClass} />
+        </div>
+      </div>
+      <div>
+        <label htmlFor="free-note" className="block text-xs font-medium text-gray-600 mb-1">
+          Note
+        </label>
+        <input
+          id="free-note"
+          type="text"
+          maxLength={80}
+          value={form.note}
+          placeholder="Leave blank to hide"
+          onChange={set('note')}
+          className={inputClass}
+        />
+      </div>
+      <div>
+        <label htmlFor="free-messages" className="block text-xs font-medium text-gray-600 mb-1">
+          Messages
+        </label>
+        <textarea
+          id="free-messages"
+          rows={6}
+          value={form.messages}
+          onChange={set('messages')}
+          className={`${inputClass} font-mono`}
+        />
+        <p className="text-xs text-gray-500 mt-1">
+          One per line, up to 120 characters each. The sign shows one per day, rotating through the list. Leave empty to
+          show none.
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          type="submit"
+          disabled={!dirty}
+          className="bg-blue-600 text-white rounded-lg px-3 py-1.5 text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
+        >
+          Save
+        </button>
+        {status.ok && !dirty && <span className="text-xs text-green-700">Saved</span>}
+        {status.error && <span className="text-xs text-red-600">{status.error}</span>}
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-gray-600">Free-day preview</p>
+        <img
+          src={previewURL}
+          alt="The free-day screen with the saved wording"
+          width={800}
+          height={480}
+          className="w-full max-w-[480px] h-auto border border-gray-300"
+        />
+        <p className="text-xs text-gray-500">Shows the saved wording, even if today has bookings.</p>
+      </div>
+    </form>
+  )
+}
+
 export default function AdminDisplays() {
   const [displays, setDisplays] = useState<Display[]>([])
   const [loading, setLoading] = useState(true)
@@ -278,6 +419,8 @@ export default function AdminDisplays() {
       </section>
 
       <RefreshSetting />
+
+      <FreeDayTextSetting onSaved={() => setPreviewURL(adminDisplayPreviewURL())} />
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-gray-800">Devices</h2>

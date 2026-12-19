@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,6 +28,9 @@ type signInput struct {
 	QRLabel      string
 	BatteryLow   bool
 	OpenInterval time.Duration // device refresh interval during bookable hours
+	// ForceFreeDay shows the free-day screen even when the day has bookings
+	// (admin preview of the free-day wording).
+	ForceFreeDay bool
 }
 
 type signResult struct {
@@ -103,8 +107,100 @@ func buildSign(in signInput) signResult {
 			v.Next = "Today: " + today.Reason
 		}
 	}
+	if in.ForceFreeDay || shown.Date.Equal(today.Date) && dayIsFree(today, in) {
+		v.FreeDay = freeDayView(now, shown, open, in)
+	}
 
 	return signResult{View: v, RefreshAfter: signRefresh(now, open, shown, in)}
+}
+
+// dayIsFree reports whether nothing (no booking, no partial closure) touches
+// the day's bookable hours, so the sign can show the free-day screen instead
+// of a column of empty rows.
+func dayIsFree(day signDay, in signInput) bool {
+	for _, b := range in.Bookings {
+		if b.StartTime.Before(day.End) && b.EndTime.After(day.Start) {
+			return false
+		}
+	}
+	for _, c := range in.Closures {
+		if s, e, ok := partialClosureOnDay(c, day.Date, in.Loc); ok && s.Before(day.End) && e.After(day.Start) {
+			return false
+		}
+	}
+	return true
+}
+
+// Fallback headlines for the free-day screen. The admin API never stores a
+// blank headline, so these only matter for settings rows built in code.
+// Keep in step with the defaults in migration 019.
+const (
+	defaultFreeHeadline        = "OPEN"
+	defaultFreePreopenHeadline = "FREE TODAY"
+)
+
+// freeDayView lays out the free-day screen for today, using the wording from
+// settings. One message is picked per day, so it stays put all day. The "now"
+// marker is rounded down to the quarter hour like the updated stamp, so it
+// does not change the image (and force a redraw) more often than the stamp
+// already does.
+func freeDayView(now time.Time, day signDay, open bool, in signInput) *display.FreeDay {
+	s := in.Settings
+	fd := &display.FreeDay{
+		Note:  s.DisplayFreeNote,
+		Ticks: freeDayTicks(day, in.Loc),
+		Now:   -1,
+	}
+	if msgs := s.DisplayFreeMessages; len(msgs) > 0 {
+		fd.Message = msgs[day.Date.YearDay()%len(msgs)]
+	}
+	if open {
+		fd.Headline = cmp.Or(s.DisplayFreeHeadline, defaultFreeHeadline)
+		fd.Detail = "Free until " + clock(day.End)
+		span := day.End.Sub(day.Start)
+		fd.Now = min(1, max(0, float64(now.Truncate(15*time.Minute).Sub(day.Start))/float64(span)))
+	} else {
+		fd.Headline = cmp.Or(s.DisplayFreePreopenHeadline, defaultFreePreopenHeadline)
+		fd.Detail = "Opens " + clock(day.Start)
+	}
+	return fd
+}
+
+// freeDayTicks marks each hour from opening to closing, plus closing itself.
+// The ends carry AM/PM ("10 AM" … "6 PM"); the hours between show just the
+// number. On long days every other inner label is dropped so they don't
+// collide.
+func freeDayTicks(day signDay, loc *time.Location) []display.Tick {
+	span := day.End.Sub(day.Start)
+	var times []time.Time
+	for t := day.Start; t.Before(day.End); t = t.Add(time.Hour) {
+		times = append(times, t)
+	}
+	times = append(times, day.End)
+
+	ticks := make([]display.Tick, len(times))
+	for i, t := range times {
+		t = t.In(loc)
+		label := ""
+		switch {
+		case i == 0 || i == len(times)-1:
+			label = hourLabel(t)
+			if t.Minute() != 0 {
+				label = t.Format("3:04 PM")
+			}
+		case len(times) <= 11 || i%2 == 0:
+			label = t.Format("3")
+			if t.Minute() != 0 {
+				label = t.Format("3:04")
+			}
+		}
+		// A last hour shorter than 30 minutes would crowd the closing label.
+		if i == len(times)-2 && day.End.Sub(t) < 30*time.Minute {
+			label = ""
+		}
+		ticks[i] = display.Tick{Label: label, At: float64(t.Sub(day.Start)) / float64(span)}
+	}
+	return ticks
 }
 
 // describeOpenHours fills the left panel while the room is within today's

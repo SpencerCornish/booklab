@@ -33,8 +33,33 @@ func sampleViews() map[string]View {
 		QRURL: "https://book.artlab.example.org/s/0123456789abcdef", QRLabel: "Members: scan to book",
 		Updated: "updated 3:02 PM",
 	}
+	freeDay := func(now float64, headline, detail string) *FreeDay {
+		labels := []string{"10 AM", "11", "12", "1", "2", "3", "4", "5", "6 PM"}
+		ticks := make([]Tick, len(labels))
+		for i, l := range labels {
+			ticks[i] = Tick{Label: l, At: float64(i) / float64(len(labels)-1)}
+		}
+		return &FreeDay{
+			Headline: headline, Detail: detail, Note: "Nothing booked today",
+			Message: "Nothing on the books. Come make something.",
+			Ticks:   ticks, Now: now,
+		}
+	}
 	return map[string]View{
 		"with_qr": withQR,
+		"free_day": {
+			Title: "Darkroom", DayLabel: "FRI NOV 20", Updated: "updated 1:15 PM",
+			FreeDay: freeDay(3.25/8, "OPEN", "Free until 6:00 PM"),
+		},
+		"free_day_morning": {
+			Title: "Darkroom", DayLabel: "FRI NOV 20", Updated: "updated 8:45 AM", BatteryLow: true,
+			FreeDay: freeDay(-1, "FREE TODAY", "Opens 10:00 AM"),
+		},
+		"free_day_qr": {
+			Title: "Community Woodshop & Studio", DayLabel: "WED NOV 18", Updated: "updated 4:30 PM",
+			QRURL: "https://book.artlab.example.org/s/0123456789abcdef", QRLabel: "Members: scan to book",
+			FreeDay: freeDay(6.5/8, "OPEN", "Free until 6:00 PM"),
+		},
 		"in_use": {
 			Title: "Darkroom", Status: StatusInUse, Headline: "IN USE",
 			Detail: "until 3:00 PM", DetailStrong: "Jon P.", Next: "Next open: 3:00 PM",

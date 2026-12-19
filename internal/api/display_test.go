@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/spencercornish/booklab/internal/db"
 	emailsvc "github.com/spencercornish/booklab/internal/email"
 	"github.com/spencercornish/booklab/internal/stripe/stripetest"
 )
@@ -23,6 +25,7 @@ const testMAC = "AA:BB:CC:DD:EE:01"
 type displayEnv struct {
 	t  *testing.T
 	ts *httptest.Server
+	q  *db.Queries
 }
 
 func newDisplayEnv(t *testing.T) *displayEnv {
@@ -45,7 +48,7 @@ func newDisplayEnv(t *testing.T) *displayEnv {
 	srv := New(testConfig(), q, stripetest.New(), emailSvc, nil, testLogger())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &displayEnv{t: t, ts: ts}
+	return &displayEnv{t: t, ts: ts, q: q}
 }
 
 func (e *displayEnv) device(path string, headers map[string]string) (int, map[string]any) {
@@ -317,6 +320,28 @@ func TestDisplay_adminPreviewAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// ?screen=free previews the free-day wording even on a booked day. Book
+	// today and tomorrow so the regular preview is the schedule whatever the
+	// time of day the test runs (settings are 10:00-16:00 UTC).
+	ctx := context.Background()
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for _, start := range []time.Time{today.Add(15 * time.Hour), today.Add(34 * time.Hour)} {
+		if _, err := e.q.CreateBooking(ctx, "Pat Doe", "pat@example.com", nil, start, start.Add(time.Hour), "si_"+start.Format("0102"), "pm_x", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, regular := e.admin(http.MethodGet, "/api/admin/displays/preview.png", "")
+	status, free := e.admin(http.MethodGet, "/api/admin/displays/preview.png?screen=free", "")
+	if status != http.StatusOK {
+		t.Fatalf("free preview: %d", status)
+	}
+	if _, err := png.Decode(bytes.NewReader(free)); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(regular, free) {
+		t.Fatal("?screen=free should render the free-day screen, not the schedule")
+	}
+
 	e.setup(testMAC)
 	id := strconv.Itoa(int(e.listDisplays()[0]["id"].(float64)))
 	if status, _ := e.admin(http.MethodPatch, "/api/admin/displays/"+id, `{"status":"bogus"}`); status != http.StatusBadRequest {
@@ -344,6 +369,48 @@ func TestDisplay_settingsRefreshMinutes(t *testing.T) {
 	status, data := e.admin(http.MethodPut, "/api/admin/settings", `{"display_refresh_minutes":15}`)
 	if status != http.StatusOK || !strings.Contains(string(data), `"display_refresh_minutes":15`) {
 		t.Fatalf("15 minutes: %d %s", status, data)
+	}
+}
+
+func TestDisplay_settingsFreeDayText(t *testing.T) {
+	e := newDisplayEnv(t)
+	// The settings row outlives a test run, so check the fields are returned
+	// rather than their migration defaults.
+	status, data := e.admin(http.MethodGet, "/api/admin/settings", "")
+	for _, key := range []string{"display_free_headline", "display_free_preopen_headline", "display_free_note", "display_free_messages"} {
+		if status != http.StatusOK || !strings.Contains(string(data), `"`+key+`":`) {
+			t.Fatalf("settings missing %s: %d %s", key, status, data)
+		}
+	}
+
+	for name, body := range map[string]string{
+		"blank headline":    `{"display_free_headline":"   "}`,
+		"blank pre-open":    `{"display_free_preopen_headline":""}`,
+		"long headline":     `{"display_free_headline":"` + strings.Repeat("x", 25) + `"}`,
+		"long note":         `{"display_free_note":"` + strings.Repeat("x", 81) + `"}`,
+		"long message":      `{"display_free_messages":["` + strings.Repeat("x", 121) + `"]}`,
+		"too many messages": `{"display_free_messages":[` + strings.TrimSuffix(strings.Repeat(`"m",`, 51), ",") + `]}`,
+	} {
+		if status, data := e.admin(http.MethodPut, "/api/admin/settings", body); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %s, want 400", name, status, data)
+		}
+	}
+
+	status, data = e.admin(http.MethodPut, "/api/admin/settings",
+		`{"display_free_headline":" Come in ","display_free_note":"","display_free_messages":[" Hello ","","  ","Bye"]}`)
+	if status != http.StatusOK {
+		t.Fatalf("save: %d %s", status, data)
+	}
+	for _, want := range []string{`"display_free_headline":"Come in"`, `"display_free_note":""`, `"display_free_messages":["Hello","Bye"]`, `"display_free_preopen_headline":"FREE TODAY"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("saved settings missing %s: %s", want, data)
+		}
+	}
+
+	// An empty list is allowed and comes back as [], not null.
+	status, data = e.admin(http.MethodPut, "/api/admin/settings", `{"display_free_messages":[]}`)
+	if status != http.StatusOK || !strings.Contains(string(data), `"display_free_messages":[]`) {
+		t.Fatalf("clear messages: %d %s", status, data)
 	}
 }
 
