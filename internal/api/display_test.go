@@ -249,6 +249,28 @@ func TestDisplay_adoptsUnknownKeyForNewMAC(t *testing.T) {
 	}
 }
 
+// TestDisplay_setupTrailingSlash covers TRMNL firmware 1.5.12 and earlier,
+// which build the setup URL as baseURL + "/api/setup/". Their setup client
+// only accepts a 200 and does not follow redirects, so the slash form has to
+// be routed directly. Without it the request fell through to the SPA handler
+// as a 404 and the display could never register.
+func TestDisplay_setupTrailingSlash(t *testing.T) {
+	e := newDisplayEnv(t)
+	status, body := e.device("/api/setup/", map[string]string{
+		"ID": testMAC, "FW-Version": "1.5.12", "Model": "og",
+	})
+	if status != http.StatusOK || body["status"] != float64(200) {
+		t.Fatalf("setup with trailing slash: %d %v", status, body)
+	}
+	if key, _ := body["api_key"].(string); key == "" {
+		t.Fatalf("setup returned no api key: %v", body)
+	}
+	list := e.listDisplays()
+	if len(list) != 1 || list[0]["status"] != "pending" {
+		t.Fatalf("display after setup: %v", list)
+	}
+}
+
 func TestDisplay_rejectsBadRequests(t *testing.T) {
 	e := newDisplayEnv(t)
 	if status, _ := e.setup("not-a-mac"); status != http.StatusNotFound {

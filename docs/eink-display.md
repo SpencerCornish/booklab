@@ -68,6 +68,7 @@ BookLab implements the parts of TRMNL's "bring your own server" protocol that th
 
 Things worth knowing if you're debugging:
 
+- Firmware **1.5.12 and earlier** request `GET /api/setup/` with a trailing slash, and their setup client does not follow redirects. BookLab serves both `/api/setup` and `/api/setup/` directly for that reason.
 - `image_url` is built from the scheme and host the device used to reach BookLab. Behind a reverse proxy, `X-Forwarded-Proto` is trusted only from `TRUSTED_PROXIES`. Caddy and nginx set it by default.
 - BookLab never sends the firmware's `reset_firmware` instruction. On TRMNL firmware, a reset also wipes the Wi-Fi settings.
 - If a device presents a key BookLab doesn't recognize (for example one issued by another server), BookLab registers it as *Pending* with that key, as long as its MAC address is new. If the MAC address is already registered, the device is told it isn't registered and keeps showing its code.
