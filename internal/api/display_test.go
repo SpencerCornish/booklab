@@ -177,6 +177,10 @@ func TestDisplay_setupApproveAndPoll(t *testing.T) {
 	if r := approved["refresh_rate"].(float64); r < 60 || r > 3600 {
 		t.Fatalf("refresh_rate %v out of range", r)
 	}
+	// Every redraw must be a full refresh, or partial refreshes ghost.
+	if approved["maximum_compatibility"] != true {
+		t.Fatalf("maximum_compatibility = %v, want true", approved["maximum_compatibility"])
+	}
 	img := e.fetchImage(approved["image_url"].(string))
 
 	// Same state → same filename, so the firmware skips the redraw.

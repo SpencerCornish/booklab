@@ -10,7 +10,6 @@ import (
 	"io"
 	"math/big"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -211,13 +210,21 @@ func (s *Server) handleDisplayPoll(w http.ResponseWriter, r *http.Request) {
 	s.displayImages.put(d.ID, hash, png)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":          trmnlStatusOK,
-		"image_url":       s.requestBaseURL(r) + "/api/display/image/" + d.ImageToken.String() + "/" + hash + ".png",
-		"filename":        "booklab-" + hash,
-		"refresh_rate":    int(refresh.Seconds()),
-		"reset_firmware":  false,
-		"update_firmware": false,
-		"firmware_url":    "",
+		"status":       trmnlStatusOK,
+		"image_url":    s.requestBaseURL(r) + "/api/display/image/" + d.ImageToken.String() + "/" + hash + ".png",
+		"filename":     "booklab-" + hash,
+		"refresh_rate": int(refresh.Seconds()),
+		// Firmware 1.6+ draws 1-bit images with a partial refresh and only
+		// does a full one every 8th update, so a sign that changes through the
+		// day builds up visible ghosting. maximum_compatibility makes every
+		// redraw a full refresh. The firmware skips the redraw when filename is
+		// unchanged, so the full-refresh flash only happens when the sign
+		// actually changes. Older firmware ignores the field and always does a
+		// full refresh.
+		"maximum_compatibility": true,
+		"reset_firmware":        false,
+		"update_firmware":       false,
+		"firmware_url":          "",
 	})
 }
 
@@ -312,15 +319,15 @@ func (s *Server) buildSignForNow(r *http.Request, battery *float32) (signResult,
 		return signResult{}, fmt.Errorf("load closures: %w", err)
 	}
 
-	qrURL := strings.TrimRight(s.cfg.AppURL, "/")
+	// The sign is read by people already inside the space, so it carries no
+	// public booking QR. QRURL/QRLabel stay empty until the secret-link QR
+	// exists; the renderer leaves the bottom-left slot blank when they are.
 	return buildSign(signInput{
 		Now:          now,
 		Settings:     settings,
 		Loc:          loc,
 		Bookings:     bookings,
 		Closures:     closures,
-		QRURL:        qrURL,
-		QRLabel:      "Book at " + displayHost(qrURL),
 		BatteryLow:   battery != nil && *battery > 0 && *battery < lowBatteryVolts,
 		OpenInterval: time.Duration(max(settings.DisplayRefreshMinutes, 1)) * time.Minute,
 	}), nil
@@ -583,13 +590,4 @@ func (s *Server) requestBaseURL(r *http.Request) string {
 		}
 	}
 	return scheme + "://" + r.Host
-}
-
-// displayHost strips the scheme and trailing slash for printing a URL.
-func displayHost(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return raw
-	}
-	return strings.TrimRight(u.Host+u.Path, "/")
 }
