@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -590,6 +591,10 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		ReminderHoursBefore    *int32    `json:"reminder_hours_before"`
 		MinLeadHours           *int32    `json:"min_lead_hours"`
 		DisplayRefreshMinutes  *int32    `json:"display_refresh_minutes"`
+		DisplayFreeHeadline    *string   `json:"display_free_headline"`
+		DisplayFreePreopen     *string   `json:"display_free_preopen_headline"`
+		DisplayFreeNote        *string   `json:"display_free_note"`
+		DisplayFreeMessages    *[]string `json:"display_free_messages"`
 		NotificationEmails     *string   `json:"notification_emails"`
 		AutoChargeDelayMinutes *int32    `json:"auto_charge_delay_minutes"`
 		ReferralSources        *[]string `json:"referral_sources"`
@@ -623,6 +628,10 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 
 	if req.DisplayRefreshMinutes != nil && (*req.DisplayRefreshMinutes < 1 || *req.DisplayRefreshMinutes > 60) {
 		s.writeError(w, r, http.StatusBadRequest, "display_refresh_minutes must be between 1 and 60", nil)
+		return
+	}
+	if badReq := applyFreeDaySignText(&params, req.DisplayFreeHeadline, req.DisplayFreePreopen, req.DisplayFreeNote, req.DisplayFreeMessages); badReq != "" {
+		s.writeError(w, r, http.StatusBadRequest, badReq, nil)
 		return
 	}
 	if req.MinLeadHours != nil && *req.MinLeadHours < 0 {
@@ -805,25 +814,29 @@ func parseID(r *http.Request) (int32, error) {
 
 func settingsToMap(s *db.Settings, appURL string) map[string]any {
 	return map[string]any{
-		"resource_name":             s.ResourceName,
-		"hourly_rate_cents":         s.HourlyRateCents,
-		"currency":                  s.Currency,
-		"timezone":                  s.Timezone,
-		"bookable_start":            s.BookableStart.Format("15:04"),
-		"bookable_end":              s.BookableEnd.Format("15:04"),
-		"min_hours":                 s.MinHours,
-		"max_hours":                 s.MaxHours,
-		"reminder_hours_before":     s.ReminderHoursBefore,
-		"min_lead_hours":            s.MinLeadHours,
-		"notification_emails":       s.NotificationEmails,
-		"auto_charge_delay_minutes": s.AutoChargeDelayMinutes,
-		"referral_sources":          s.ReferralSources,
-		"terms_content":             s.TermsContent,
-		"privacy_content":           s.PrivacyContent,
-		"new_customer_restriction":  newCustomerRestrictionToMap(s),
-		"new_user_gate":             newUserGateToMap(s),
-		"secret_link":               secretLinkToMap(s, appURL),
-		"display_refresh_minutes":   s.DisplayRefreshMinutes,
+		"resource_name":                 s.ResourceName,
+		"hourly_rate_cents":             s.HourlyRateCents,
+		"currency":                      s.Currency,
+		"timezone":                      s.Timezone,
+		"bookable_start":                s.BookableStart.Format("15:04"),
+		"bookable_end":                  s.BookableEnd.Format("15:04"),
+		"min_hours":                     s.MinHours,
+		"max_hours":                     s.MaxHours,
+		"reminder_hours_before":         s.ReminderHoursBefore,
+		"min_lead_hours":                s.MinLeadHours,
+		"notification_emails":           s.NotificationEmails,
+		"auto_charge_delay_minutes":     s.AutoChargeDelayMinutes,
+		"referral_sources":              s.ReferralSources,
+		"terms_content":                 s.TermsContent,
+		"privacy_content":               s.PrivacyContent,
+		"new_customer_restriction":      newCustomerRestrictionToMap(s),
+		"new_user_gate":                 newUserGateToMap(s),
+		"secret_link":                   secretLinkToMap(s, appURL),
+		"display_refresh_minutes":       s.DisplayRefreshMinutes,
+		"display_free_headline":         s.DisplayFreeHeadline,
+		"display_free_preopen_headline": s.DisplayFreePreopenHeadline,
+		"display_free_note":             s.DisplayFreeNote,
+		"display_free_messages":         s.DisplayFreeMessages,
 	}
 }
 
@@ -841,6 +854,67 @@ func secretLinkToMap(s *db.Settings, appURL string) map[string]any {
 		m["url"] = appURL + secretLinkURLPath + *s.SecretLinkToken
 	}
 	return m
+}
+
+// Limits for the free-day door-sign text. The panel is 800px wide, so long
+// strings would only be shrunk or cut off there anyway.
+const (
+	maxSignHeadlineLen = 24
+	maxSignNoteLen     = 80
+	maxSignMessageLen  = 120
+	maxSignMessages    = 50
+)
+
+// applyFreeDaySignText validates the free-day sign wording and copies it into
+// params, trimmed. Headlines are required; the note may be blank (the line is
+// then left off). Blank messages are dropped, and an empty list shows none.
+// It returns a bad-request message, or "" when everything is valid.
+func applyFreeDaySignText(params *db.UpdateSettingsParams, headline, preopen, note *string, messages *[]string) string {
+	for _, f := range []struct {
+		name string
+		val  *string
+		dst  **string
+	}{
+		{"display_free_headline", headline, &params.DisplayFreeHeadline},
+		{"display_free_preopen_headline", preopen, &params.DisplayFreePreopenHeadline},
+	} {
+		if f.val == nil {
+			continue
+		}
+		v := strings.TrimSpace(*f.val)
+		if v == "" {
+			return f.name + " cannot be blank"
+		}
+		if utf8.RuneCountInString(v) > maxSignHeadlineLen {
+			return fmt.Sprintf("%s must be at most %d characters", f.name, maxSignHeadlineLen)
+		}
+		*f.dst = &v
+	}
+	if note != nil {
+		v := strings.TrimSpace(*note)
+		if utf8.RuneCountInString(v) > maxSignNoteLen {
+			return fmt.Sprintf("display_free_note must be at most %d characters", maxSignNoteLen)
+		}
+		params.DisplayFreeNote = &v
+	}
+	if messages != nil {
+		cleaned := []string{}
+		for _, m := range *messages {
+			m = strings.TrimSpace(m)
+			if m == "" {
+				continue
+			}
+			if utf8.RuneCountInString(m) > maxSignMessageLen {
+				return fmt.Sprintf("each display_free_messages entry must be at most %d characters", maxSignMessageLen)
+			}
+			cleaned = append(cleaned, m)
+		}
+		if len(cleaned) > maxSignMessages {
+			return fmt.Sprintf("display_free_messages can have at most %d entries", maxSignMessages)
+		}
+		params.DisplayFreeMessages = &cleaned
+	}
+	return ""
 }
 
 // newUserGateToMap returns the gate settings, always including the schedule as

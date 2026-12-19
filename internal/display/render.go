@@ -300,6 +300,10 @@ const (
 // RenderSchedule draws the door-sign screen.
 func RenderSchedule(v View) ([]byte, error) {
 	c := newCanvas()
+	if v.FreeDay != nil {
+		drawFreeDay(c, v)
+		return c.png()
+	}
 	drawLeftPanel(c, v)
 	c.fill(image.Rect(splitX-1, margin, splitX+1, Height-margin), black)
 	drawTimeline(c, v)

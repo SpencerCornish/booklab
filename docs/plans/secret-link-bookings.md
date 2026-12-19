@@ -24,11 +24,11 @@ A settings toggle that, when enabled, exposes a **secret link** allowing studio 
 
 ---
 
-## Database Changes (migration `019`)
+## Database Changes (migration `020`)
 
-> **Numbering was contingent, not fixed.** Migrations 015–017 were uncommitted
-> local work when this plan was written; by merge time master had also landed
-> `018_displays` (e-ink door signs), so the secret-link schema ships as `019`.
+> **Numbering was contingent, not fixed.** Migrations landed out of order while
+> this feature was in review — `018_displays` and `019_display_free_day_text`
+> (e-ink door signs) went in first, so the secret-link schema ships as `020`.
 
 ```sql
 ALTER TABLE settings

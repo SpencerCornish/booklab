@@ -61,6 +61,10 @@ export interface Settings extends PublicSettings {
   new_user_gate: NewUserGateAdmin | null
   secret_link: SecretLinkSettings | null
   display_refresh_minutes: number
+  display_free_headline: string
+  display_free_preopen_headline: string
+  display_free_note: string
+  display_free_messages: string[]
 }
 
 export interface ReferralSourceCount {

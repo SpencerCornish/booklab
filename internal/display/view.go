@@ -57,6 +57,28 @@ type View struct {
 
 	Updated    string // "updated 2:14 PM"
 	BatteryLow bool
+
+	// FreeDay, when set, replaces the status panel and timeline with the
+	// "nothing booked today" screen. Title, DayLabel, QR, Updated and
+	// BatteryLow still apply; the other fields are ignored.
+	FreeDay *FreeDay
+}
+
+// FreeDay is the screen for a day with nothing booked: a big status line, a
+// friendly message, a slim bar for the day's hours and an illustration.
+type FreeDay struct {
+	Headline string  // "OPEN" or "FREE TODAY"
+	Detail   string  // "Free until 6:00 PM" or "Opens 10:00 AM"
+	Note     string  // "Nothing booked today"
+	Message  string  // friendly line, rotated daily
+	Ticks    []Tick  // hour marks along the day bar, opening to closing
+	Now      float64 // where "now" sits on the day bar, 0..1; negative hides the marker
+}
+
+// Tick is one labelled mark on the free-day bar.
+type Tick struct {
+	Label string  // "10 AM", "11", … ("" draws the mark without a label)
+	At    float64 // position along the bar, 0..1
 }
 
 // NoticeView is a full-screen message used for device states that have no

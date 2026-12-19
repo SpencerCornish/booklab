@@ -216,4 +216,5 @@ export const adminUpdateDisplay = (id: number, body: { name?: string; status?: D
 export const adminDeleteDisplay = (id: number) =>
   request<void>(`/admin/displays/${id}`, { method: 'DELETE' })
 
-export const adminDisplayPreviewURL = () => `/api/admin/displays/preview.png?t=${Date.now()}`
+export const adminDisplayPreviewURL = (screen?: 'free') =>
+  `/api/admin/displays/preview.png?${screen ? `screen=${screen}&` : ''}t=${Date.now()}`

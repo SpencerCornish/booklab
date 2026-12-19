@@ -107,7 +107,10 @@ func (s *Server) httpRequestLogLevel(path string, status int) slog.Level {
 	if isStaticAssetPath(path) && status < 400 {
 		return slog.LevelDebug
 	}
-	if status == http.StatusNotFound && !isSPARoute(path) {
+	// Unknown paths are usually scanner noise. A 404 under /api/ is different:
+	// it means a client hit an endpoint we don't serve (for example the
+	// trailing-slash URL older TRMNL firmware requests), so keep it visible.
+	if status == http.StatusNotFound && !isSPARoute(path) && !strings.HasPrefix(path, "/api/") {
 		return slog.LevelDebug
 	}
 	switch {

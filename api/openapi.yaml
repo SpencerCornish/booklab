@@ -828,6 +828,14 @@ paths:
       operationId: adminPreviewDisplay
       security:
         - sessionCookie: []
+      parameters:
+        - name: screen
+          in: query
+          required: false
+          description: "`free` renders the free-day screen even if today has bookings, to preview its wording."
+          schema:
+            type: string
+            enum: [free]
       responses:
         "200":
           description: PNG image
@@ -1146,6 +1154,20 @@ components:
             display_refresh_minutes:
               type: integer
               description: How often door-sign displays refresh during bookable hours.
+            display_free_headline:
+              type: string
+              description: Door-sign free-day headline while open.
+            display_free_preopen_headline:
+              type: string
+              description: Door-sign free-day headline before opening.
+            display_free_note:
+              type: string
+              description: Line under the free-day detail; empty hides it.
+            display_free_messages:
+              type: array
+              items:
+                type: string
+              description: Free-day messages; one is shown per day, rotating.
 
     SecretLinkSettings:
       type: object
@@ -1233,6 +1255,27 @@ components:
           type: integer
           minimum: 1
           maximum: 60
+        display_free_headline:
+          type: string
+          minLength: 1
+          maxLength: 24
+          description: Trimmed; cannot be blank.
+        display_free_preopen_headline:
+          type: string
+          minLength: 1
+          maxLength: 24
+          description: Trimmed; cannot be blank.
+        display_free_note:
+          type: string
+          maxLength: 80
+          description: Empty hides the line.
+        display_free_messages:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 120
+          description: Entries are trimmed and blank ones dropped. Empty shows no message.
 
     AvailabilityResponse:
       type: object

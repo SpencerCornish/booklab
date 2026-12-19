@@ -32,6 +32,11 @@ func signSettings() *db.Settings {
 		Timezone:      "America/Denver",
 		BookableStart: clockOf(10, 0),
 		BookableEnd:   clockOf(18, 0),
+
+		DisplayFreeHeadline:        "OPEN",
+		DisplayFreePreopenHeadline: "FREE TODAY",
+		DisplayFreeNote:            "Nothing booked today",
+		DisplayFreeMessages:        []string{"The whole day is yours.", "Come make something."},
 	}
 }
 
@@ -153,6 +158,121 @@ func TestBuildSign_beforeOpening(t *testing.T) {
 	long.Now = at(22, 8, 0)
 	if r := buildSign(long).RefreshAfter; r != time.Hour {
 		t.Fatalf("refresh at 8:00 with a 60-minute interval = %v, want 1h", r)
+	}
+}
+
+func TestBuildSign_freeDay(t *testing.T) {
+	// Open, nothing booked today. A booking tomorrow doesn't count.
+	tomorrow := []*db.Booking{booking("Maya Rodriguez", at(23, 10, 0), at(23, 12, 0))}
+	v := runSign(at(22, 13, 10), tomorrow, nil).View
+	fd := v.FreeDay
+	if fd == nil {
+		t.Fatal("expected the free-day screen")
+	}
+	if fd.Headline != "OPEN" || fd.Detail != "Free until 6:00 PM" || fd.Note != "Nothing booked today" || fd.Message == "" {
+		t.Fatalf("free day = %+v", fd)
+	}
+	// 10 AM-6 PM: nine marks, labelled at the ends with AM/PM.
+	if len(fd.Ticks) != 9 || fd.Ticks[0].Label != "10 AM" || fd.Ticks[1].Label != "11" || fd.Ticks[8].Label != "6 PM" || fd.Ticks[8].At != 1 {
+		t.Fatalf("ticks = %+v", fd.Ticks)
+	}
+	// 1:10 rounds down to 1:00, three hours into an eight-hour day.
+	if fd.Now != 3.0/8 {
+		t.Fatalf("now = %v, want %v", fd.Now, 3.0/8)
+	}
+	// The marker moves with the updated stamp, not on every wake.
+	if b := runSign(at(22, 13, 14), tomorrow, nil).View.FreeDay; b.Now != fd.Now {
+		t.Fatalf("now marker churned within a quarter hour: %v vs %v", b.Now, fd.Now)
+	}
+	// The regular fields are still filled in.
+	if v.Status != display.StatusOpen || len(v.Rows) != 8 {
+		t.Fatalf("regular view: %v, %d rows", v.Status, len(v.Rows))
+	}
+
+	// Before opening: no "now" marker yet.
+	fd = runSign(at(22, 8, 0), nil, nil).View.FreeDay
+	if fd == nil || fd.Headline != "FREE TODAY" || fd.Detail != "Opens 10:00 AM" || fd.Now >= 0 {
+		t.Fatalf("before opening = %+v", fd)
+	}
+
+	// Same message all day, so it doesn't churn the image.
+	if a, b := runSign(at(22, 10, 5), nil, nil).View.FreeDay.Message, runSign(at(22, 17, 55), nil, nil).View.FreeDay.Message; a != b {
+		t.Fatalf("message changed during the day: %q vs %q", a, b)
+	}
+}
+
+func TestBuildSign_freeDayTextFromSettings(t *testing.T) {
+	s := signSettings()
+	s.DisplayFreeHeadline = "COME ON IN"
+	s.DisplayFreePreopenHeadline = "ALL YOURS"
+	s.DisplayFreeNote = ""
+	s.DisplayFreeMessages = []string{"one", "two", "three"}
+	in := signInput{Now: at(22, 12, 0), Settings: s, Loc: signLoc}
+
+	fd := buildSign(in).View.FreeDay
+	// Nov 22, 2030 is day 326 of the year: 326 % 3 = 2.
+	if fd.Headline != "COME ON IN" || fd.Note != "" || fd.Message != "three" {
+		t.Fatalf("open = %+v", fd)
+	}
+	// The next day rotates to the next message.
+	in.Now = at(23, 12, 0)
+	if fd := buildSign(in).View.FreeDay; fd.Message != "one" {
+		t.Fatalf("next day's message = %q, want %q", fd.Message, "one")
+	}
+	in.Now = at(22, 8, 0)
+	if fd := buildSign(in).View.FreeDay; fd.Headline != "ALL YOURS" {
+		t.Fatalf("before opening headline = %q", fd.Headline)
+	}
+
+	// No messages: none shown. Blank headlines fall back to the defaults.
+	s.DisplayFreeMessages = nil
+	s.DisplayFreeHeadline = ""
+	in.Now = at(22, 12, 0)
+	if fd := buildSign(in).View.FreeDay; fd.Message != "" || fd.Headline != "OPEN" {
+		t.Fatalf("empty settings = %+v", fd)
+	}
+}
+
+func TestBuildSign_notFreeDay(t *testing.T) {
+	st, et := clockOf(12, 0), clockOf(13, 0)
+	cases := map[string]struct {
+		now      time.Time
+		bookings []*db.Booking
+		closures []*db.Closure
+	}{
+		"upcoming booking": {at(22, 11, 0), []*db.Booking{booking("A B", at(22, 15, 0), at(22, 16, 0))}, nil},
+		// The day had a booking; the sign keeps showing it in the timeline.
+		"finished booking": {at(22, 15, 0), []*db.Booking{booking("A B", at(22, 10, 0), at(22, 11, 0))}, nil},
+		"partial closure":  {at(22, 11, 0), nil, []*db.Closure{{StartDate: storedDate(22), EndDate: storedDate(22), StartTime: &st, EndTime: &et}}},
+		// After hours the sign shows tomorrow, which uses the regular layout.
+		"after hours": {at(22, 19, 0), nil, nil},
+	}
+	for name, tc := range cases {
+		if fd := runSign(tc.now, tc.bookings, tc.closures).View.FreeDay; fd != nil {
+			t.Errorf("%s: got free-day screen %+v", name, fd)
+		}
+	}
+}
+
+func TestFreeDayTicks(t *testing.T) {
+	day := signDay{Date: at(22, 0, 0), Start: at(22, 9, 30), End: at(22, 17, 30)}
+	ticks := freeDayTicks(day, signLoc)
+	if len(ticks) != 9 || ticks[0].Label != "9:30 AM" || ticks[1].Label != "10:30" || ticks[8].Label != "5:30 PM" {
+		t.Fatalf("half-hour ticks = %+v", ticks)
+	}
+
+	// A 6 AM-10 PM day thins the inner labels; the ends keep theirs.
+	day = signDay{Date: at(22, 0, 0), Start: at(22, 6, 0), End: at(22, 22, 0)}
+	ticks = freeDayTicks(day, signLoc)
+	if len(ticks) != 17 || ticks[0].Label != "6 AM" || ticks[1].Label != "" || ticks[2].Label != "8" || ticks[16].Label != "10 PM" {
+		t.Fatalf("long-day ticks = %+v", ticks)
+	}
+
+	// A closing time 15 minutes past the hour drops the crowded mark before it.
+	day = signDay{Date: at(22, 0, 0), Start: at(22, 10, 0), End: at(22, 14, 15)}
+	ticks = freeDayTicks(day, signLoc)
+	if n := len(ticks); ticks[n-2].Label != "" || ticks[n-1].Label != "2:15 PM" {
+		t.Fatalf("short last hour ticks = %+v", ticks)
 	}
 }
 

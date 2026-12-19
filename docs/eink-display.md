@@ -1,6 +1,6 @@
 # E-ink door sign
 
-BookLab can drive an e-ink display mounted outside the room. It shows whether the room is in use right now, today's hourly schedule, and a QR code that opens the booking page. BookLab acts as the display's server, so no TRMNL account or cloud service is involved.
+BookLab can drive an e-ink display mounted outside the room. It shows whether the room is in use right now, and today's hourly schedule. BookLab acts as the display's server, so no TRMNL account or cloud service is involved.
 
 It was built for the **Seeed Studio TRMNL 7.5" (OG) DIY Kit** (XIAO ESP32-S3 Plus, 800×480 black-and-white panel). Any device running the [TRMNL firmware](https://github.com/usetrmnl/trmnl-firmware) with an 800×480 panel should work.
 
@@ -10,7 +10,7 @@ It was built for the **Seeed Studio TRMNL 7.5" (OG) DIY Kit** (XIAO ESP32-S3 Plu
   - **IN USE:** shows when the current booking ends and who booked it (first name and last initial only).
   - **OPEN:** shows how long the room stays free.
   - **CLOSED:** shows when it next opens, or a closure's reason.
-- **Below that:** a QR code linking to `APP_URL`.
+- **Bottom of the left panel:** left blank for now. The sign is meant for people already inside the space, so it doesn't show the public booking QR code. This spot is kept for a members-only QR code later.
 - **Right panel:** one row per hour of today's bookable hours:
   - **Booked:** a solid black row with the booker's first name and last initial.
   - **Open:** an outlined white row.
@@ -18,6 +18,15 @@ It was built for the **Seeed Studio TRMNL 7.5" (OG) DIY Kit** (XIAO ESP32-S3 Plu
   - **Past hours:** drawn lighter.
   - **The current hour:** marked with ◄.
 - **After closing time, or on a closure day:** the timeline switches to the next day with bookable hours.
+- **A day with nothing booked:** if no bookings or partial closures fall within today's hours, the sign switches to a calmer layout:
+  - **The status:** a big **OPEN** with when the room is free until. Before opening it shows **FREE TODAY** and the opening time instead.
+  - **A friendly line:** it changes daily.
+  - **A day bar:** one bar from opening to closing. The part of the day that has passed is shaded, with a marker at the current time.
+  - **A camera illustration.**
+  
+  The first booking made for today switches the sign back to the regular layout on its next check-in.
+
+  The wording is set under **Admin → Displays → Free-day screen**: both headlines, the note, and the list of messages (one per line; the sign rotates through them, one per day). The "Free until" and "Opens" lines are generated from your opening hours. The free-day preview there shows your saved wording even on a day with bookings.
 
 The sign never shows email addresses or full last names. Cancelled bookings never appear.
 
@@ -45,6 +54,8 @@ The display spends most of its time asleep and wakes to ask BookLab what to show
 
 When nothing has changed, the image name stays the same and the firmware skips the redraw. That saves battery and avoids e-ink flashing.
 
+When the image does change, BookLab asks for a full refresh (`maximum_compatibility`). Firmware 1.6 and newer would otherwise use a partial refresh for black-and-white images and only do a full one every 8th update, which leaves ghosts of earlier screens on a sign that changes through the day. The cost is a brief black-and-white flash on each change. Firmware 1.5.x and older always does a full refresh and ignores the field.
+
 The admin page shows each display's battery voltage, Wi-Fi signal, firmware version and last check-in. Below about 3.5 V the battery is marked as low, and the sign shows a small battery icon in its bottom corner.
 
 ## Managing displays
@@ -68,6 +79,7 @@ BookLab implements the parts of TRMNL's "bring your own server" protocol that th
 
 Things worth knowing if you're debugging:
 
+- Firmware **1.5.12 and earlier** request `GET /api/setup/` with a trailing slash, and their setup client does not follow redirects. BookLab serves both `/api/setup` and `/api/setup/` directly for that reason.
 - `image_url` is built from the scheme and host the device used to reach BookLab. Behind a reverse proxy, `X-Forwarded-Proto` is trusted only from `TRUSTED_PROXIES`. Caddy and nginx set it by default.
 - BookLab never sends the firmware's `reset_firmware` instruction. On TRMNL firmware, a reset also wipes the Wi-Fi settings.
 - If a device presents a key BookLab doesn't recognize (for example one issued by another server), BookLab registers it as *Pending* with that key, as long as its MAC address is new. If the MAC address is already registered, the device is told it isn't registered and keeps showing its code.

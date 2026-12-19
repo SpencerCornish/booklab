@@ -98,11 +98,17 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/bookings/{token}", s.handleGetBooking)
 		r.Post("/bookings/{token}/cancel", s.handleCancelBooking)
 
-		// E-ink door-sign displays (TRMNL firmware protocol; see docs/eink-display.md)
+		// E-ink door-sign displays (TRMNL firmware protocol; see docs/eink-display.md).
+		// Firmware 1.5.12 and earlier call /api/setup/ with a trailing slash and do
+		// not follow redirects, so the slash form must be served directly, not
+		// redirected. Display and log get the same treatment for older builds.
 		r.Get("/setup", s.handleDisplaySetup)
+		r.Get("/setup/", s.handleDisplaySetup)
 		r.Get("/display", s.handleDisplayPoll)
+		r.Get("/display/", s.handleDisplayPoll)
 		r.Get("/display/image/{token}/{file}", s.handleDisplayImage)
 		r.Post("/log", s.handleDisplayLog)
+		r.Post("/log/", s.handleDisplayLog)
 
 		// Admin
 		r.Post("/admin/login", s.handleAdminLogin)
