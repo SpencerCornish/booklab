@@ -89,6 +89,12 @@ build: build-web build-api ## Build frontend then Go binary
 build-web: ## Build the React SPA into internal/webembed/dist
 	@echo "$(CYAN)Building frontend...$(RESET)"
 	@cd $(WEB_DIR) && $(PNPM) install --frozen-lockfile && $(PNPM) run build
+	@# Vite empties outDir first, which deletes the placeholder that
+	@# go:embed dist requires on a fresh checkout. Recreate it so builds
+	@# never leave the tree with an un-buildable embed directory.
+	@if [ ! -f internal/webembed/dist/placeholder.txt ]; then \
+		echo 'Run make build-web to populate this directory.' > internal/webembed/dist/placeholder.txt; \
+	fi
 
 build-api: ## Compile the Go binary (./booklab)
 	@echo "$(CYAN)Building Go binary...$(RESET)"
