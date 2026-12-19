@@ -85,6 +85,11 @@ type Settings struct {
 	NewUserGateQuestion     string          `json:"new_user_gate_question"`
 	NewUserGateSchedule     []NewUserWindow `json:"new_user_gate_schedule"`
 	DisplayRefreshMinutes   int32           `json:"display_refresh_minutes"`
+	// Free-day door-sign screen wording.
+	DisplayFreeHeadline        string   `json:"display_free_headline"`
+	DisplayFreePreopenHeadline string   `json:"display_free_preopen_headline"`
+	DisplayFreeNote            string   `json:"display_free_note"`
+	DisplayFreeMessages        []string `json:"display_free_messages"`
 }
 
 type AdminUser struct {

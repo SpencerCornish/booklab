@@ -3,6 +3,7 @@ package api
 import (
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,6 +69,27 @@ func TestIsSPARoute(t *testing.T) {
 	for _, p := range nonRoutes {
 		if isSPARoute(p) {
 			t.Errorf("isSPARoute(%q) = true, want false", p)
+		}
+	}
+}
+
+func TestHttpRequestLogLevel(t *testing.T) {
+	srv := New(testConfig(), nil, nil, nil, nil, testLogger())
+	cases := []struct {
+		path   string
+		status int
+		want   slog.Level
+	}{
+		// A 404 under /api/ means a client hit an endpoint we do not serve; it
+		// must stay visible instead of being written off as scanner noise.
+		{"/api/setup/", http.StatusNotFound, slog.LevelWarn},
+		{"/random-scanner-path", http.StatusNotFound, slog.LevelDebug},
+		{"/api/display", http.StatusOK, slog.LevelInfo},
+		{"/api/health", http.StatusInternalServerError, slog.LevelError},
+	}
+	for _, tc := range cases {
+		if got := srv.httpRequestLogLevel(tc.path, tc.status); got != tc.want {
+			t.Errorf("httpRequestLogLevel(%q, %d) = %v, want %v", tc.path, tc.status, got, tc.want)
 		}
 	}
 }

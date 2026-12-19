@@ -32,7 +32,8 @@ func (q *Queries) GetSettings(ctx context.Context) (*Settings, error) {
 		auto_charge_delay_minutes, referral_sources, terms_content, privacy_content,
 		new_customer_block_start, new_customer_block_end, new_customer_block_message, min_lead_hours,
 		new_user_gate_enabled, new_user_gate_question, new_user_gate_schedule,
-		display_refresh_minutes
+		display_refresh_minutes,
+		display_free_headline, display_free_preopen_headline, display_free_note, display_free_messages
 		FROM settings WHERE id = 1`)
 	return scanSettings(row)
 }
@@ -55,14 +56,18 @@ type UpdateSettingsParams struct {
 	PrivacyContent         *string
 	// NewCustomerBlockSet controls whether the window dates are written at all.
 	// COALESCE cannot store NULL, so a nil start/end with Set=true clears the window.
-	NewCustomerBlockSet     bool
-	NewCustomerBlockStart   *time.Time
-	NewCustomerBlockEnd     *time.Time
-	NewCustomerBlockMessage *string
-	NewUserGateEnabled      *bool
-	NewUserGateQuestion     *string
-	NewUserGateSchedule     *[]NewUserWindow
-	DisplayRefreshMinutes   *int32
+	NewCustomerBlockSet        bool
+	NewCustomerBlockStart      *time.Time
+	NewCustomerBlockEnd        *time.Time
+	NewCustomerBlockMessage    *string
+	NewUserGateEnabled         *bool
+	NewUserGateQuestion        *string
+	NewUserGateSchedule        *[]NewUserWindow
+	DisplayRefreshMinutes      *int32
+	DisplayFreeHeadline        *string
+	DisplayFreePreopenHeadline *string
+	DisplayFreeNote            *string
+	DisplayFreeMessages        *[]string
 }
 
 func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*Settings, error) {
@@ -93,7 +98,11 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 			new_user_gate_enabled       = COALESCE($20, new_user_gate_enabled),
 			new_user_gate_question      = COALESCE($21, new_user_gate_question),
 			new_user_gate_schedule      = COALESCE(($22::text)::jsonb, new_user_gate_schedule),
-			display_refresh_minutes     = COALESCE($23, display_refresh_minutes)
+			display_refresh_minutes     = COALESCE($23, display_refresh_minutes),
+			display_free_headline         = COALESCE($24, display_free_headline),
+			display_free_preopen_headline = COALESCE($25, display_free_preopen_headline),
+			display_free_note             = COALESCE($26, display_free_note),
+			display_free_messages         = COALESCE($27, display_free_messages)
 		WHERE id = 1
 		RETURNING id, resource_name, hourly_rate_cents, currency, timezone,
 			bookable_start, bookable_end, min_hours, max_hours, reminder_hours_before,
@@ -101,7 +110,8 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 			terms_content, privacy_content,
 			new_customer_block_start, new_customer_block_end, new_customer_block_message, min_lead_hours,
 			new_user_gate_enabled, new_user_gate_question, new_user_gate_schedule,
-			display_refresh_minutes`,
+			display_refresh_minutes,
+			display_free_headline, display_free_preopen_headline, display_free_note, display_free_messages`,
 		p.ResourceName, p.HourlyRateCents, p.Currency, p.Timezone,
 		p.BookableStart, p.BookableEnd, p.MinHours, p.MaxHours, p.ReminderHoursBefore,
 		p.NotificationEmails, p.AutoChargeDelayMinutes, p.ReferralSources,
@@ -110,6 +120,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, p UpdateSettingsParams) (*
 		p.MinLeadHours,
 		p.NewUserGateEnabled, p.NewUserGateQuestion, scheduleParam,
 		p.DisplayRefreshMinutes,
+		p.DisplayFreeHeadline, p.DisplayFreePreopenHeadline, p.DisplayFreeNote, p.DisplayFreeMessages,
 	)
 	return scanSettings(row)
 }
@@ -145,12 +156,16 @@ func scanSettings(row pgx.Row) (*Settings, error) {
 		&s.MinLeadHours,
 		&s.NewUserGateEnabled, &s.NewUserGateQuestion, &scheduleRaw,
 		&s.DisplayRefreshMinutes,
+		&s.DisplayFreeHeadline, &s.DisplayFreePreopenHeadline, &s.DisplayFreeNote, &s.DisplayFreeMessages,
 	)
 	if err != nil {
 		return nil, err
 	}
 	if s.ReferralSources == nil {
 		s.ReferralSources = []string{}
+	}
+	if s.DisplayFreeMessages == nil {
+		s.DisplayFreeMessages = []string{}
 	}
 	if len(scheduleRaw) > 0 {
 		if err := json.Unmarshal(scheduleRaw, &s.NewUserGateSchedule); err != nil {
