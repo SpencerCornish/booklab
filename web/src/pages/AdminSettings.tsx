@@ -141,17 +141,23 @@ export default function AdminSettings() {
       return { ...prev, secret_link: { ...current, ...patch } }
     })
 
-  // Issues a fresh token right away (revoking the old link) and updates the
-  // local state to match, since the rotate endpoint writes outside the normal
-  // settings save flow.
+  // Whether the link is on in the saved settings. Regenerating needs a live
+  // link, so an unsaved "enable" tick must be saved first.
+  const secretLinkSaved = settings?.secret_link?.enabled ?? false
+
+  // Issues a fresh token right away (revoking the old link). The rotate
+  // endpoint writes only the token, so only token/url are copied into local
+  // state; any unsaved flag edits stay unsaved (and still marked dirty).
   const rotateSecretLink = async () => {
     if (!window.confirm('Generate a new link? The previous link will stop working immediately.')) return
     setError(null)
     try {
       const rotated = await adminRotateSecretLink()
-      const next = { ...secretLink, token: rotated.token, url: rotated.url, enabled: true }
-      setForm((prev) => ({ ...prev, secret_link: next }))
-      setSettings((prev) => (prev ? { ...prev, secret_link: next } : prev))
+      const issued = { token: rotated.token, url: rotated.url }
+      setForm((prev) => (prev.secret_link ? { ...prev, secret_link: { ...prev.secret_link, ...issued } } : prev))
+      setSettings((prev) =>
+        prev?.secret_link ? { ...prev, secret_link: { ...prev.secret_link, ...issued } } : prev,
+      )
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Rotate failed')
     }
@@ -355,8 +361,8 @@ export default function AdminSettings() {
                 className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
               />
               <span>
-                Enable a secret booking link for studio artists: free bookings (no card, no charge) with no
-                minimum notice.
+                Enable a secret booking link for studio artists: free bookings (no card, no charge, no emails)
+                with no minimum notice. Turning this off revokes the link; turning it back on issues a new one.
               </span>
             </label>
             {secretLink.enabled && (
@@ -382,7 +388,7 @@ export default function AdminSettings() {
                       readOnly
                       value={secretLink.url ?? ''}
                       className={`${inputClass} font-mono text-xs bg-gray-50`}
-                      placeholder="Save settings or rotate to generate a link"
+                      placeholder="Save settings to generate the link"
                     />
                     {secretLink.url && (
                       <button
@@ -395,18 +401,20 @@ export default function AdminSettings() {
                     )}
                   </div>
                 </Field>
-                <div className="flex items-start justify-between gap-3">
-                  <p className="text-xs text-gray-400">
-                    Regenerating revokes the old link immediately — anyone holding it loses access.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={rotateSecretLink}
-                    className="shrink-0 text-sm text-red-600 hover:text-red-800"
-                  >
-                    Regenerate link
-                  </button>
-                </div>
+                {secretLinkSaved && (
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-xs text-gray-400">
+                      Regenerating revokes the old link immediately — anyone holding it loses access.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={rotateSecretLink}
+                      className="shrink-0 text-sm text-red-600 hover:text-red-800"
+                    >
+                      Regenerate link
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

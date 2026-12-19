@@ -575,7 +575,11 @@ func (s *Server) handleCreateBooking(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.sendBookingConfirmationEmails(booking, settings)
+	// Secret-link bookings exist only to block the calendar and feed
+	// analytics, so they send no email: not to the artist, not to staff.
+	if !booking.ViaSecretLink {
+		s.sendBookingConfirmationEmails(booking, settings)
+	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{"booking": bookingToPublic(booking)})
 }
@@ -608,7 +612,6 @@ func (s *Server) sendBookingConfirmationEmails(booking *db.Booking, settings *db
 			CancelURL:    s.cfg.AppURL + "/cancel/" + booking.CancelToken.String(),
 			ViewURL:      s.cfg.AppURL + "/booking/" + booking.CancelToken.String(),
 			Timezone:     settings.Timezone,
-			FreeBooking:  booking.ViaSecretLink,
 		}
 		if err := s.email.SendConfirmation(booking.Email, data); err != nil {
 			s.logger.Error("send confirmation email failed", "booking_id", booking.ID, "email", booking.Email, "error", err)
@@ -637,7 +640,6 @@ func (s *Server) sendBookingConfirmationEmails(booking *db.Booking, settings *db
 			NewUserLabel:      newUserLabel,
 			AdminURL:          s.cfg.AppURL + "/admin/bookings",
 			Timezone:          settings.Timezone,
-			FreeStudioBooking: booking.ViaSecretLink,
 		}
 		for _, addr := range splitEmails(settings.NotificationEmails) {
 			if err := s.email.SendStaffNewBooking(addr, staffData); err != nil {
@@ -678,7 +680,8 @@ func (s *Server) handleCancelBooking(w http.ResponseWriter, r *http.Request) {
 
 	// Only send cancellation emails for confirmed bookings (payment method on file).
 	// If there's no payment method, this is a cleanup after a failed card setup — no emails.
-	if booking.StripePaymentMethodID != nil {
+	// Secret-link bookings never send email, so their cancellations are silent too.
+	if booking.StripePaymentMethodID != nil && !booking.ViaSecretLink {
 		settings, err := s.queries.GetSettings(r.Context())
 		if err == nil {
 			go func() {

@@ -122,6 +122,7 @@ currently does. These suites guard against that in four ways:
 | `secret_link.allow_outside_hours` round-trip | Toggles without touching the token | Only `enabled`/`allow_outside_hours` are writable via settings; the token is issued by rotate/bootstrap only |
 | `GET /api/secret-link/verify` | 200 `valid: true` (+ resource name, `any_hours`) for the issued token; 200 `valid: false` for unknown tokens; `valid: false` once the link is disabled | **Uniform 200 contract** (plan §Backend 1) — a probe gets nothing to distinguish beyond the body; disablement alone kills verification |
 | `POST /api/admin/secret-link/rotate` | New 64-hex token; old token verifies `valid: false` immediately | `SetSecretLinkToken` replaces the token unconditionally — rotation revokes instantly |
+| `secret_link` disable | Token and URL become `null`; rotate on a disabled link → 400 `"enable the secret link before regenerating it"`; re-enabling issues a **different** token and the old one stays `valid: false` | Disabling revokes (repo owner decision): a leaked link must not come back to life when the feature is switched on again |
 | Users | create → 201; duplicate → 409; short password → 400; delete self → 400; delete unknown → 404; delete other → 204 | Unique constraint, `minAdminPasswordLength`, self/last-admin guards |
 | Password change | 204; **all old sessions revoked**; new session issued; old password rejected | Documented intent in `handleAdminChangePassword` (stolen cookie must not outlive password change) |
 | Closures CRUD | Defaults to all-day; `end < start` → 400; partial without times → 400; update/delete round-trip | `parseClosureUpsert` |
@@ -165,8 +166,8 @@ Covered by the e-ink display feature (PR #8); see `docs/eink-display.md`.
 | Admin list shows the free booking | `via_secret_link: true`, `stripe_payment_method_id: null` | `bookingToAdmin` exposes the marker the UI badges on |
 | Mark free booking completed | 200 (no payment method required) | `handleAdminUpdateBooking` only demands a PM for non-link bookings |
 | Charge the free booking | 400 `"free studio booking cannot be charged"`, row stays `completed` | Nil-PM guard **before** the claim — never a 500/panic, never a stranded `charging` row |
-| Confirmation email | Subject `Booking Confirmed – The Space`, body contains "Studio booking - no payment required" and this booking's cancel link | Free-booking copy in `confirmation.html` (`FreeBooking` flag); copy pinned per convention |
-| Staff email | Contains `[Free Studio Booking]` tag | `staff_new_booking.html` (`FreeStudioBooking` flag) so staff can tell artist blocks from paid bookings |
+| Cancel a free booking via its token | 200 `cancelled` | Same cancel path as paid bookings; nothing to detach in Stripe |
+| No email for free bookings | After create, admin complete, and cancel of free bookings, a paid canary booking's staff notice is the **only** message in the staff inbox, and the artist inbox is empty | Repo owner decision: link bookings exist for analytics and to block the calendar, so they send no confirmation, staff, reminder, completion, or cancellation email. The canary proves mail is flowing, so the absence is real rather than slow delivery |
 
 ## E2E specs (`tests/e2e/tests/`)
 
@@ -177,7 +178,7 @@ Covered by the e-ink display feature (PR #8); see `docs/eink-display.md`.
 | `booking-cancel` | Cancel via link is terminal ("No charge will be made"); the freed slot is bookable again (API cross-check) |
 | `admin` | Bad login shows an error; bookings list shows seeded data (visible-layout aware); closures CRUD with `confirm()` dialog; settings round-trip on the `/general` subpage **and reflects on the public page**, then restores; users create/delete; sign out truly revokes (next `/admin` nav bounces to login) |
 | `payment` | Full Stripe.js card flow (4242…, test card) → "You're booked!" + confirmation email. **Safety: skips without keys; aborts on any non-`sk_test_`/`pk_test_` key — cannot touch live Stripe** |
-| `secret-booking` | `/book/<invalid>` renders the expired-link error; a valid link shows "Studio Artist" / "No payment required" with **no card element, no estimate, no lead-time banner**; a free booking completes via "Confirm Studio Booking"; the admin list badges "Free · Studio booking" with **no enabled Charge action** on the row |
+| `secret-booking` | `/book/<invalid>` renders the expired-link error; a valid link shows "Studio Artist" / "No payment required" with **no card element, no estimate, no lead-time banner**; a free booking completes via "Confirm Studio Booking", the success page **promises no email** and links to the booking's view/cancel page (the artist's only copy of it); the admin list badges "Free · Studio booking" with **no enabled Charge action** on the row |
 
 ## Go regression tests added in `internal/api/public_test.go`
 
@@ -188,10 +189,12 @@ Covered by the e-ink display feature (PR #8); see `docs/eink-display.md`.
 ## Go regression tests added in `internal/api/secret_link_test.go`
 
 - Verify endpoint: valid/disabled/wrong/missing tokens; rotation revokes the old token immediately.
+- Disabling via admin settings clears the token and re-enabling issues a fresh one; rotating a disabled link is a 400 that stores nothing.
+- Request logs redact `/book/<token>` to `/book/[redacted]` (`logPath`).
 - **Privacy pin**: public settings never leak a `secret_link` key while the link is enabled.
 - Availability: lead-time bypass with token (and its absence without one), 24/7 window on/off, closures and existing bookings still block, **DST pin** — the 2030-03-10 spring-forward day yields 23 any-hours slots with no phantom 02:00 local slot.
 - Creation: free booking persists with `via_secret_link = true` and NULL Stripe fields; lead-time violations accepted (while the paid path still 400s); durations, past starts, and closures still enforced; bogus token falls through to the paid path; retry-after-success 409s without a duplicate row.
-- Lifecycle: free bookings auto-complete via `CompleteExpiredBookings` (and a marker-less booking with no PM still does not — data-integrity guard); free bookings never appear in the auto-charge queues; admin can mark a free booking completed; charging one is a 400 with the row left `completed`.
+- Lifecycle: free bookings auto-complete via `CompleteExpiredBookings` (and a marker-less booking with no PM still does not — data-integrity guard); free bookings never appear in the auto-charge queues or the reminder queue; admin can mark a free booking completed; charging one is a 400 with the row left `completed`.
 
 ---
 

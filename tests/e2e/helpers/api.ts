@@ -115,27 +115,36 @@ export async function createClosure(
  */
 export async function enableSecretLink(
   page: Page,
-  opts: { allowOutsideHours?: boolean; enabled?: boolean } = {},
+  opts: { allowOutsideHours?: boolean } = {},
 ): Promise<{ token: string; url: string }> {
+  const secret_link = await putSecretLink(page, true, opts.allowOutsideHours ?? false)
+  if (!secret_link.token || !secret_link.url) {
+    throw new Error('secret link was not bootstrapped with a token')
+  }
+  return { token: secret_link.token, url: secret_link.url }
+}
+
+/** Turns the secret studio link off, which also revokes its token. */
+export async function disableSecretLink(page: Page): Promise<void> {
+  await putSecretLink(page, false, false)
+}
+
+async function putSecretLink(
+  page: Page,
+  enabled: boolean,
+  allowOutsideHours: boolean,
+): Promise<{ enabled: boolean; token: string | null; url: string | null }> {
   await adminLogin(page)
   const csrf = await adminCsrfToken(page)
   const resp = await page.context().request.put(`${APP_BASE_URL}/api/admin/settings`, {
     headers: { 'X-CSRF-Token': csrf },
-    data: {
-      secret_link: {
-        enabled: opts.enabled ?? true,
-        allow_outside_hours: opts.allowOutsideHours ?? false,
-      },
-    },
+    data: { secret_link: { enabled, allow_outside_hours: allowOutsideHours } },
   })
-  if (resp.status() !== 200) throw new Error(`enable secret link failed: HTTP ${resp.status()}: ${await resp.text()}`)
+  if (resp.status() !== 200) throw new Error(`update secret link failed: HTTP ${resp.status()}: ${await resp.text()}`)
   const { secret_link } = (await resp.json()) as {
     secret_link: { enabled: boolean; token: string | null; url: string | null }
   }
-  if (!secret_link?.token || !secret_link.url) {
-    throw new Error('secret link was not bootstrapped with a token')
-  }
-  return { token: secret_link.token, url: secret_link.url }
+  return secret_link
 }
 
 /** Books a free studio session through the public API with the secret token. */

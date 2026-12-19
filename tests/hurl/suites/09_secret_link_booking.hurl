@@ -1,7 +1,8 @@
 # Secret booking link: a token-holder books free sessions (no setup intent, no
 # card) — including outside regular hours when allow_outside_hours is on —
-# while conflicts, durations, and the charge path stay enforced. The DB is
-# reset before this suite, so the settings row starts at defaults.
+# while conflicts, durations, and the charge path stay enforced, and no email is
+# ever sent for them. The DB is reset before this suite, so the settings row
+# starts at defaults.
 
 # ── Enable the link via admin settings ───────────────────────────────────────
 POST {{base_url}}/api/admin/login
@@ -68,7 +69,6 @@ X-Secret-Token: {{secret_token}}
 HTTP 201
 [Captures]
 free_booking_id: jsonpath "$.booking.id"
-free_booking_token: jsonpath "$.booking.cancel_token"
 [Asserts]
 jsonpath "$.booking.status" == "confirmed"
 jsonpath "$.booking.name" == "Studio Artist"
@@ -117,36 +117,50 @@ HTTP 400
 [Asserts]
 jsonpath "$.error" == "free studio booking cannot be charged"
 
-# ── Mailpit: free-booking email copy ─────────────────────────────────────────
-GET {{mailpit_url}}/api/v1/search?query=to:artist.secret@example.com
+# ── Cancelling a free booking ────────────────────────────────────────────────
+# A second free booking (late evening local, 24/7 mode) cancelled via its token.
+POST {{base_url}}/api/bookings
+X-Secret-Token: {{secret_token}}
+{"name": "Studio Artist", "email": "artist.secret@example.com", "start_time": "2030-03-15T04:00:00Z", "end_time": "2030-03-15T06:00:00Z"}
+HTTP 201
+[Captures]
+cancel_free_token: jsonpath "$.booking.cancel_token"
+
+POST {{base_url}}/api/bookings/{{cancel_free_token}}/cancel
+HTTP 200
+[Asserts]
+jsonpath "$.status" == "cancelled"
+
+# ── Mailpit: secret-link bookings send no email ──────────────────────────────
+# Create, complete, and cancel above would each have emailed under the paid
+# flow. A paid canary booking afterwards proves mail is flowing: once its staff
+# notice lands, the staff inbox must hold only that one message and the artist
+# none at all.
+POST {{base_url}}/api/bookings/prepare
+{"email": "canary.secret@example.com", "start_time": "2030-03-15T18:00:00Z", "end_time": "2030-03-15T20:00:00Z"}
+HTTP 200
+[Captures]
+canary_setup_intent: jsonpath "$.setup_intent_id"
+
+POST {{base_url}}/api/bookings
+{"setup_intent_id": "{{canary_setup_intent}}", "name": "Paid Canary", "email": "canary.secret@example.com", "start_time": "2030-03-15T18:00:00Z", "end_time": "2030-03-15T20:00:00Z"}
+HTTP 201
+
+GET {{mailpit_url}}/api/v1/search?query=to:staff.secret@example.com
 [Options]
 retry: 30
 retry-interval: 500ms
 HTTP 200
-[Captures]
-confirmation_id: jsonpath "$.messages[0].ID"
 [Asserts]
-jsonpath "$.messages[0].Subject" == "Booking Confirmed – The Space"
+jsonpath "$.total" >= 1
 
-GET {{mailpit_url}}/api/v1/message/{{confirmation_id}}
+GET {{mailpit_url}}/api/v1/search?query=to:staff.secret@example.com
 HTTP 200
 [Asserts]
-jsonpath "$.HTML" contains "Studio booking - no payment required"
-jsonpath "$.HTML" contains "/cancel/{{free_booking_token}}"
-
-# Search targets the new-booking email by subject: the completion notice (also
-# addressed to staff) lands later in the inbox.
-GET {{mailpit_url}}/api/v1/search?query=to:staff.secret%40example.com%20subject%3A%22New%20Booking%22
-[Options]
-retry: 30
-retry-interval: 500ms
-HTTP 200
-[Captures]
-staff_id: jsonpath "$.messages[0].ID"
-[Asserts]
+jsonpath "$.total" == 1
 jsonpath "$.messages[0].Subject" == "New Booking – The Space"
 
-GET {{mailpit_url}}/api/v1/message/{{staff_id}}
+GET {{mailpit_url}}/api/v1/search?query=to:artist.secret@example.com
 HTTP 200
 [Asserts]
-jsonpath "$.HTML" contains "[Free Studio Booking]"
+jsonpath "$.total" == 0

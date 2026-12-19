@@ -305,6 +305,7 @@ func (q *Queries) ListBookingsDueReminder(ctx context.Context, withinHours int) 
 	rows, err := q.pool.Query(ctx, `
 		SELECT `+bookingColumns+` FROM bookings
 		WHERE reminder_sent = FALSE AND status = 'confirmed'
+		  AND via_secret_link = FALSE -- secret-link bookings never send email
 		  AND start_time BETWEEN NOW() AND NOW() + ($1 || ' hours')::interval
 		  AND start_time - created_at >= ($1 || ' hours')::interval`,
 		fmt.Sprintf("%d", withinHours),

@@ -8,7 +8,7 @@ A self-hosted hourly resource booking system with post-use Stripe billing. Built
 - **Stripe card-on-file** - card saved at booking, charged after the session by an admin
 - **Admin panel** - bookings list, charge flow, closure management, settings editor
 - **New-user gate (optional)** - a pre-schedule question routes self-reported new customers to trainer-only weekly hours; the date picker greys out days with no matching availability
-- **Secret studio link (optional)** - a private `/book/<token>` link that lets studio artists book **free** sessions (no card, no Stripe, no charge) with **no minimum notice**, optionally across all 24 hours. Tokens are 256-bit, revocable instantly via rotation, and never exposed in public settings. Managed under Admin → Settings → Booking rules.
+- **Secret studio link (optional)** - a private `/book/<token>` link that lets studio artists book **free** sessions (no card, no Stripe, no charge, no emails) with **no minimum notice**, optionally across all 24 hours. Tokens are 256-bit, revoked instantly by rotating or turning the link off, and never exposed in public settings. Managed under Admin → Settings → Booking rules.
 - **Email notifications** - confirmation, reminder, cancellation, receipt (SMTP)
 - **E-ink door sign (optional)** - drives a TRMNL-firmware e-ink display (e.g. the Seeed TRMNL 7.5" DIY kit) showing live room status and today's schedule; BookLab is the display's server, no cloud account needed. See [docs/eink-display.md](docs/eink-display.md)
 - **DB-level conflict prevention** - PostgreSQL exclusion constraint prevents double-bookings

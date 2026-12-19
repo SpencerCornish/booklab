@@ -156,13 +156,13 @@ Fix existing card-assumption guards so free bookings don't get stranded:
   - Generates 32 random bytes (hex-encoded string, 64 chars).
   - Saves to `settings.secret_link_token`.
   - Returns `{ "token": "...", "url": "..." }`.
-  - Old link immediately returns 404.
+  - Old link immediately verifies `{ "valid": false }`.
+  - Rejected with 400 while the link is disabled.
+- **Disabling revokes:** turning the link off clears `settings.secret_link_token`; turning it back on bootstraps a new token, so a leaked link cannot return.
 
-### 6. Email Template Updates (`internal/email/`)
+### 6. Email: none for secret-link bookings
 
-- Add `FreeBooking bool` to `ConfirmationData` and `StaffNewBookingData`.
-- In `confirmation.html`: Conditionally render "Studio booking - no payment required" instead of the "Payment will be collected after your session" / card-on-file wording.
-- In `staff_new_booking.html`: Add a `[Free Studio Booking]` tag next to booker details.
+Secret-link bookings exist for analytics and to block the calendar against external bookings, so they send **no email at all**: no customer confirmation, no staff new-booking notice, no reminder (excluded in `ListBookingsDueReminder`), no staff completion notice (admin or scheduler), and no cancellation email. The email templates are unchanged. Because there is no confirmation email, the booking page's success screen links the artist to `/booking/<cancel_token>` to view or cancel.
 
 ---
 
@@ -257,8 +257,8 @@ The repository now runs black-box HTTP suites against the compiled binary and re
   - Verify conflict rejection on the same slot without card.
 - **`04_admin_bookings_charges.hurl`:**
   - Charge attempt on a free booking returns 400 (not 500).
-- **`07_email_flow.hurl`:**
-  - Assert Mailpit receives free booking confirmation with "Studio booking - no payment required" copy.
+- **`09_secret_link_booking.hurl`:**
+  - Assert Mailpit receives **no** email for free bookings (create, complete, cancel), using a paid canary booking to prove mail is flowing.
 
 ### 3. Playwright E2E Suites (`tests/e2e/tests/`)
 The repository now runs browser tests via `make test-e2e`. We must extend:

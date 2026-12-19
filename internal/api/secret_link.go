@@ -5,14 +5,27 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"path"
+	"strings"
 
 	"github.com/spencercornish/booklab/internal/db"
 )
 
 // secretLinkURLPath is the SPA route that serves the booking page in
-// secret-link mode. Tokens travel in header/query parameters only (never the
-// path) so request logs keep clear of them; this prefix routes the deep link.
+// secret-link mode. The shared link carries the token in its path, so request
+// logging redacts it (see logPath); API calls send the token in a header or
+// query parameter, which the logs never record.
 const secretLinkURLPath = "/book/"
+
+// logPath returns rawPath in a form safe to log: the token in /book/<token> is
+// replaced, so logs never hold a working free-booking link. Matching uses the
+// cleaned path, the same form isSPARoute routes on.
+func logPath(rawPath string) string {
+	if strings.HasPrefix(path.Clean(rawPath), secretLinkURLPath) {
+		return secretLinkURLPath + "[redacted]"
+	}
+	return rawPath
+}
 
 // generateSecretLinkToken returns 32 random bytes hex-encoded (64 chars), the
 // same entropy as the admin session IDs.
@@ -26,7 +39,7 @@ func generateSecretLinkToken() (string, error) {
 
 // secretTokenFromRequest extracts the secret-link token from the
 // X-Secret-Token header, falling back to the secret_token query parameter on
-// GETs. Tokens stay out of the URL path so access logs never record them.
+// GETs. Request logs record only the path, never the query string.
 func secretTokenFromRequest(r *http.Request) string {
 	if t := r.Header.Get("X-Secret-Token"); t != "" {
 		return t
@@ -79,8 +92,20 @@ func (s *Server) handleSecretLinkVerify(w http.ResponseWriter, r *http.Request) 
 
 // handleAdminRotateSecretLink issues a fresh token, revoking the previous link
 // immediately. Rotation is admin-only; the token never round-trips through the
-// public settings.
+// public settings. A token only exists while the link is enabled (disabling
+// clears it), so rotating a disabled link is rejected rather than minting a
+// token that the next settings save would discard.
 func (s *Server) handleAdminRotateSecretLink(w http.ResponseWriter, r *http.Request) {
+	settings, err := s.queries.GetSettings(r.Context())
+	if err != nil {
+		s.writeError(w, r, http.StatusInternalServerError, "failed to load settings", err)
+		return
+	}
+	if !settings.SecretLinkEnabled {
+		s.writeError(w, r, http.StatusBadRequest, "enable the secret link before regenerating it", nil)
+		return
+	}
+
 	token, err := generateSecretLinkToken()
 	if err != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "failed to generate token", err)

@@ -138,19 +138,47 @@ HTTP 200
 [Asserts]
 jsonpath "$.valid" == true
 
-# Turning the link off kills verification even with a valid-format token.
+# Turning the link off revokes it: the token is cleared, not just ignored.
 PUT {{base_url}}/api/admin/settings
 X-CSRF-Token: {{csrf}}
 {"secret_link": {"enabled": false, "allow_outside_hours": false}}
 HTTP 200
 [Asserts]
 jsonpath "$.secret_link.enabled" == false
-jsonpath "$.secret_link.token" == "{{rotated_token}}"
+jsonpath "$.secret_link.token" == null
+jsonpath "$.secret_link.url" == null
 
 GET {{base_url}}/api/secret-link/verify?token={{rotated_token}}
 HTTP 200
 [Asserts]
 jsonpath "$.valid" == false
+
+# A disabled link cannot be regenerated (there is no live link to replace).
+POST {{base_url}}/api/admin/secret-link/rotate
+X-CSRF-Token: {{csrf}}
+HTTP 400
+[Asserts]
+jsonpath "$.error" == "enable the secret link before regenerating it"
+
+# Re-enabling issues a fresh link; the revoked one stays dead.
+PUT {{base_url}}/api/admin/settings
+X-CSRF-Token: {{csrf}}
+{"secret_link": {"enabled": true, "allow_outside_hours": false}}
+HTTP 200
+[Asserts]
+jsonpath "$.secret_link.token" matches /^[0-9a-f]{64}$/
+jsonpath "$.secret_link.token" != "{{rotated_token}}"
+
+GET {{base_url}}/api/secret-link/verify?token={{rotated_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.valid" == false
+
+# Leave the link off for later suites.
+PUT {{base_url}}/api/admin/settings
+X-CSRF-Token: {{csrf}}
+{"secret_link": {"enabled": false, "allow_outside_hours": false}}
+HTTP 200
 
 # ── Users ────────────────────────────────────────────────────────────────────
 GET {{base_url}}/api/admin/users

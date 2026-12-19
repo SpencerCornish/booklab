@@ -18,7 +18,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
 	attrs := []any{
 		"method", r.Method,
-		"path", r.URL.Path,
+		"path", logPath(r.URL.Path),
 		"status", status,
 		"msg", msg,
 	}

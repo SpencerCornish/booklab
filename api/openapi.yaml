@@ -210,7 +210,8 @@ paths:
         Verifies the SetupIntent succeeded, inserts a confirmed booking with payment method on file, and sends confirmation emails.
         Alternatively, a valid secret-link token (X-Secret-Token header or secret_token body field) creates a free studio booking:
         no setup intent, no new-user gate, no new-customer restriction, and no minimum-notice requirement. Free bookings have
-        no idempotency key, so a retry after a succeeded create returns 409 instead of the booking.
+        no idempotency key, so a retry after a succeeded create returns 409 instead of the booking. Free bookings send
+        no email at any point (no confirmation, staff notice, reminder, completion, or cancellation email).
       operationId: createBooking
       parameters:
         - name: X-Secret-Token
@@ -486,7 +487,8 @@ paths:
       description: >
         Generates a fresh 64-character hex token and saves it, revoking the
         previous link immediately. Returns the new token and the full /book/
-        URL built from the server's configured app URL.
+        URL built from the server's configured app URL. The link must be
+        enabled; a disabled link has no token to rotate.
       operationId: adminRotateSecretLink
       security:
         - sessionCookie: []
@@ -505,6 +507,12 @@ paths:
                   url:
                     type: string
                     description: The booking deep link, {app_url}/book/{token}.
+        "400":
+          description: The secret link is disabled ("enable the secret link before regenerating it").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1175,13 +1183,14 @@ components:
       properties:
         enabled:
           type: boolean
+          description: Turning the link off revokes it (the token is cleared); turning it back on issues a new token.
         allow_outside_hours:
           type: boolean
           description: When true, link bookings may span the full 24-hour day instead of the configured bookable window.
         token:
           type: string
           nullable: true
-          description: 64 hex characters, or null until the link is first enabled or rotated.
+          description: 64 hex characters while the link is enabled; null while it is disabled.
         url:
           type: string
           nullable: true

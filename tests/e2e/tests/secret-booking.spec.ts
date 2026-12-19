@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { dateButtonLabel, futureDate } from '../helpers/time'
 import {
   adminLogin,
+  disableSecretLink,
   enableSecretLink,
   seedSecretBooking,
   uniqueEmail,
@@ -42,6 +43,11 @@ test('a valid secret link books a free session with no payment UI', async ({ pag
   await expect(page.getByText("You're booked!")).toBeVisible()
   await expect(page.getByText('No payment required.')).toBeVisible()
   await expect(page.getByText('Payment will be collected after your session.')).toHaveCount(0)
+  // Studio bookings send no email, so the page must not promise one — and it
+  // is the artist's only route to view or cancel the booking.
+  await expect(page.getByText('A confirmation email has been sent', { exact: false })).toHaveCount(0)
+  await page.getByRole('link', { name: 'View or cancel this booking' }).click()
+  await expect(page.getByRole('link', { name: 'Cancel this booking' })).toBeVisible()
 })
 
 test('the admin list badges free bookings and offers no charge action', async ({ page }) => {
@@ -66,5 +72,5 @@ test('the admin list badges free bookings and offers no charge action', async ({
   await expect(row.getByRole('button', { name: 'Mark done' })).toBeVisible()
 
   // Leave the feature off so later specs see the default settings.
-  await enableSecretLink(page, { enabled: false })
+  await disableSecretLink(page)
 })

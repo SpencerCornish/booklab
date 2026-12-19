@@ -28,6 +28,7 @@ ORDER BY start_time;
 SELECT * FROM bookings
 WHERE reminder_sent = FALSE
   AND status = 'confirmed'
+  AND via_secret_link = FALSE -- secret-link bookings never send email
   AND start_time BETWEEN NOW() AND NOW() + ($1 || ' hours')::interval
   AND start_time - created_at >= ($1 || ' hours')::interval;
 

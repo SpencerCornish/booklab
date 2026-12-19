@@ -388,8 +388,9 @@ func (s *Server) handleAdminUpdateBooking(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Send staff completion notification when a booking is marked done
-	if req.Status != nil && *req.Status == db.BookingStatusCompleted {
+	// Send staff completion notification when a booking is marked done.
+	// Secret-link bookings send no email at any point in their lifecycle.
+	if req.Status != nil && *req.Status == db.BookingStatusCompleted && !booking.ViaSecretLink {
 		go func() {
 			settings, err := s.queries.GetSettings(context.Background())
 			if err != nil || settings.NotificationEmails == "" {
@@ -410,7 +411,6 @@ func (s *Server) handleAdminUpdateBooking(w http.ResponseWriter, r *http.Request
 				AutoChargeAt:    time.Now().Add(time.Duration(settings.AutoChargeDelayMinutes) * time.Minute),
 				AdminURL:        s.cfg.AppURL + "/admin/bookings",
 				Timezone:        settings.Timezone,
-				FreeBooking:     booking.ViaSecretLink,
 			}
 			for _, addr := range splitEmails(settings.NotificationEmails) {
 				if err := s.email.SendStaffCompletion(addr, staffData); err != nil {
@@ -688,6 +688,16 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "failed to update settings", err)
 		return
+	}
+
+	// Turning the link off revokes it: the token is cleared so re-enabling
+	// issues a fresh link instead of reviving one that may have leaked.
+	if !settings.SecretLinkEnabled && settings.SecretLinkToken != nil {
+		settings, err = s.queries.SetSecretLinkToken(r.Context(), "")
+		if err != nil {
+			s.writeError(w, r, http.StatusInternalServerError, "failed to revoke token", err)
+			return
+		}
 	}
 
 	// Enabling the link with no token issued yet bootstraps one, so the

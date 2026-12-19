@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { format, parseISO } from 'date-fns'
 import { loadStripe, type Stripe } from '@stripe/stripe-js'
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { DatePicker } from '../components/DatePicker'
 import { TimeSlotPicker } from '../components/TimeSlotPicker'
 import { Footer } from '../components/Footer'
@@ -258,6 +258,9 @@ function BookingFormCore({
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<BookingPublic | null>(null)
   const submittingRef = useRef(false)
+  // Bumped to refetch the slot grid without changing the date (e.g. after a
+  // slot conflict, so the taken slot shows as unavailable).
+  const [slotsVersion, setSlotsVersion] = useState(0)
 
   // Self-reported answer to the optional pre-schedule question. null = unanswered.
   // Secret-link bookings skip the gate entirely.
@@ -288,7 +291,7 @@ function BookingFormCore({
     return () => {
       cancelled = true
     }
-  }, [date, isNewUser, gateEnabled, answered, isSecretLink, secretToken])
+  }, [date, isNewUser, gateEnabled, answered, isSecretLink, secretToken, slotsVersion])
 
   // Which upcoming days have any bookable time, so the date strip can grey out
   // the rest. Refetched when the answer (and thus the hours that apply) changes.
@@ -394,13 +397,12 @@ function BookingFormCore({
 
       setSuccess(booking)
     } catch (err) {
-      if (isSecretLink && err instanceof ApiError && err.status === 409) {
-        // The free flow has no idempotency key: a network retry after a
-        // succeeded create lands here. Present it as "already booked".
-        setError('This time slot appears to be booked already — the booking likely went through on the first attempt.')
-        return
-      }
       setError(err instanceof ApiError ? err.message : 'Something went wrong')
+      if (isSecretLink && err instanceof ApiError && err.status === 409) {
+        // Someone else took the slot after the grid loaded. Reload it so the
+        // taken hours show as unavailable and the artist can pick again.
+        setSlotsVersion((v) => v + 1)
+      }
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -423,10 +425,23 @@ function BookingFormCore({
           <p className="text-gray-700 font-medium">
             {format(new Date(success.start_time), 'h:mm a')} – {format(new Date(success.end_time), 'h:mm a')}
           </p>
-          <p className="text-sm text-gray-400 mt-4">
-            A confirmation email has been sent to <strong>{success.email}</strong>.
-            {isSecretLink ? ' No payment required.' : ' Payment will be collected after your session.'}
-          </p>
+          {isSecretLink ? (
+            // Studio bookings send no email, so this page is the only place
+            // the artist gets their view/cancel link.
+            <>
+              <p className="text-sm text-gray-400 mt-4">No payment required.</p>
+              <p className="text-sm mt-2">
+                <Link to={`/booking/${success.cancel_token}`} className="text-blue-600 hover:text-blue-800 underline">
+                  View or cancel this booking
+                </Link>
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-gray-400 mt-4">
+              A confirmation email has been sent to <strong>{success.email}</strong>.
+              Payment will be collected after your session.
+            </p>
+          )}
         </div>
       </div>
     )

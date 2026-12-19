@@ -59,7 +59,7 @@ func (s *Server) slogRequestLogger(next http.Handler) http.Handler {
 		}
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"status", status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"remote_addr", r.RemoteAddr,
@@ -146,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	if s.webFS == nil {
-		s.logger.Warn("spa_not_available", "path", r.URL.Path)
+		s.logger.Warn("spa_not_available", "path", logPath(r.URL.Path))
 		http.Error(w, "frontend not built", http.StatusServiceUnavailable)
 		return
 	}

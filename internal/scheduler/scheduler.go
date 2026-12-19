@@ -82,6 +82,10 @@ func (s *Scheduler) completeExpiredBookings(ctx context.Context, settings *db.Se
 	}
 	for _, b := range bookings {
 		b := b
+		// Secret-link bookings complete silently: they send no email at all.
+		if b.ViaSecretLink {
+			continue
+		}
 		go func() {
 			hours := int32(b.EndTime.Sub(b.StartTime).Hours())
 			if hours < 1 {
@@ -102,7 +106,6 @@ func (s *Scheduler) completeExpiredBookings(ctx context.Context, settings *db.Se
 				AutoChargeAt:    autoChargeAt,
 				AdminURL:        s.appURL + "/admin/bookings",
 				Timezone:        settings.Timezone,
-				FreeBooking:     b.ViaSecretLink,
 			}
 			for _, addr := range splitEmails(settings.NotificationEmails) {
 				if err := s.email.SendStaffCompletion(addr, staffData); err != nil {

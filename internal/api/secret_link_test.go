@@ -224,6 +224,133 @@ func TestSecretLinkRotate_revokesOldTokenImmediately(t *testing.T) {
 	}
 }
 
+// secretLinkAdminSession creates an admin user and returns a logged-in session
+// plus a CSRF token for admin requests against ts.
+func secretLinkAdminSession(t *testing.T, ctx context.Context, q *db.Queries, ts *httptest.Server) (sess, csrf string) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("s3cret!"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CreateAdminUser(ctx, "admin", string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	return loginAndSession(t, ts.URL, "admin", "s3cret!"), "csrfsecretlink012345678901234"
+}
+
+// adminJSON sends an authenticated admin request and decodes the JSON reply.
+func adminJSON(t *testing.T, ts *httptest.Server, sess, csrf, method, path, payload string) (int, map[string]any) {
+	t.Helper()
+	var body io.Reader
+	if payload != "" {
+		body = strings.NewReader(payload)
+	}
+	req := mustNewRequest(t, method, ts.URL+path, body)
+	addAdminCookies(req, sess, csrf)
+	req.Header.Set("X-CSRF-Token", csrf)
+	resp := doReq(t, ts.Client(), req)
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+// secretLinkFromSettings pulls the secret_link object out of a settings reply.
+func secretLinkFromSettings(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	link, ok := body["secret_link"].(map[string]any)
+	if !ok {
+		t.Fatalf("settings reply has no secret_link object: %v", body)
+	}
+	return link
+}
+
+// Turning the link off revokes it: the token is cleared, and turning it back
+// on issues a different token, so a leaked link cannot come back to life.
+func TestAdminUpdateSettings_disablingSecretLinkRevokesToken(t *testing.T) {
+	ctx := context.Background()
+	pool, q := openTestPool(t)
+	truncateBookingData(t, ctx, pool)
+	resetSettingsUTC(t, ctx, q)
+	defer disableSecretLink(t, ctx, q)
+	ts := newSecretLinkServer(t, q)
+	sess, csrf := secretLinkAdminSession(t, ctx, q, ts)
+
+	status, body := adminJSON(t, ts, sess, csrf, http.MethodPut, "/api/admin/settings",
+		`{"secret_link":{"enabled":true,"allow_outside_hours":false}}`)
+	if status != http.StatusOK {
+		t.Fatalf("enable: status %d body %v", status, body)
+	}
+	first, _ := secretLinkFromSettings(t, body)["token"].(string)
+	if len(first) != 64 {
+		t.Fatalf("enable: token = %q, want 64 hex chars", first)
+	}
+
+	status, body = adminJSON(t, ts, sess, csrf, http.MethodPut, "/api/admin/settings",
+		`{"secret_link":{"enabled":false,"allow_outside_hours":false}}`)
+	if status != http.StatusOK {
+		t.Fatalf("disable: status %d body %v", status, body)
+	}
+	link := secretLinkFromSettings(t, body)
+	if link["token"] != nil || link["url"] != nil {
+		t.Fatalf("disable: token/url = %v/%v, want both null", link["token"], link["url"])
+	}
+
+	status, body = adminJSON(t, ts, sess, csrf, http.MethodPut, "/api/admin/settings",
+		`{"secret_link":{"enabled":true,"allow_outside_hours":false}}`)
+	if status != http.StatusOK {
+		t.Fatalf("re-enable: status %d body %v", status, body)
+	}
+	second, _ := secretLinkFromSettings(t, body)["token"].(string)
+	if len(second) != 64 || second == first {
+		t.Fatalf("re-enable: token = %q, want a fresh 64-hex token (old %q)", second, first)
+	}
+	if b := getJSONForTest(t, ts, "/api/secret-link/verify?token="+first); b["valid"] != false {
+		t.Fatalf("revoked token verifies again after re-enable: %v", b)
+	}
+}
+
+// A disabled link has no token, so rotating it is a 400 rather than minting a
+// token the next settings save would throw away.
+func TestSecretLinkRotate_rejectsDisabledLink(t *testing.T) {
+	ctx := context.Background()
+	pool, q := openTestPool(t)
+	truncateBookingData(t, ctx, pool)
+	resetSettingsUTC(t, ctx, q)
+	defer disableSecretLink(t, ctx, q)
+	ts := newSecretLinkServer(t, q)
+	sess, csrf := secretLinkAdminSession(t, ctx, q, ts)
+
+	status, body := adminJSON(t, ts, sess, csrf, http.MethodPost, "/api/admin/secret-link/rotate", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("rotate disabled link: status %d body %v, want 400", status, body)
+	}
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.SecretLinkToken != nil {
+		t.Fatalf("rejected rotate stored a token: %q", *settings.SecretLinkToken)
+	}
+}
+
+// The shared link carries its token in the path; request logs must not.
+func TestLogPath_redactsSecretLinkToken(t *testing.T) {
+	cases := map[string]string{
+		"/book/" + testLinkToken:  "/book/[redacted]",
+		"//book/" + testLinkToken: "/book/[redacted]",
+		"/book/abc/extra":         "/book/[redacted]",
+		"/booking/some-token":     "/booking/some-token",
+		"/api/bookings":           "/api/bookings",
+		"/":                       "/",
+	}
+	for in, want := range cases {
+		if got := logPath(in); got != want {
+			t.Errorf("logPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // --- privacy pin -------------------------------------------------------------
 
 // The link's existence is private: the public settings payload must never
@@ -759,6 +886,54 @@ func TestSecretLinkCreate_freeBookingNeverAutoCharges(t *testing.T) {
 	}
 	if _, err := q.ClaimBookingForAutoCharge(ctx, 0); err != pgx.ErrNoRows {
 		t.Fatalf("ClaimBookingForAutoCharge = %v, want ErrNoRows", err)
+	}
+}
+
+// Secret-link bookings send no email, reminders included: the reminder query
+// must skip them while still picking up a paid booking in the same window.
+func TestListBookingsDueReminder_skipsFreeBookings(t *testing.T) {
+	ctx := context.Background()
+	pool, q := openTestPool(t)
+	truncateBookingData(t, ctx, pool)
+	resetSettingsUTC(t, ctx, q)
+
+	// Both bookings start inside the 4h reminder window queried below.
+	soon := time.Now().Add(2 * time.Hour).Truncate(time.Minute)
+	free, err := q.CreateBooking(ctx, db.CreateBookingParams{
+		Name: "Artist", Email: "artist@example.com",
+		Start: soon, End: soon.Add(time.Hour),
+		ViaSecretLink: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid, err := q.CreateBooking(ctx, db.CreateBookingParams{
+		Name: "Paid", Email: "paid@example.com",
+		Start: soon.Add(time.Hour), End: soon.Add(2 * time.Hour),
+		SetupIntentID:   strptr("si_reminder"),
+		PaymentMethodID: strptr("pm_reminder"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Backdate creation so both clear the "booked at least N hours ahead" rule.
+	if _, err := pool.Exec(ctx, `UPDATE bookings SET created_at = NOW() - INTERVAL '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+
+	due, err := q.ListBookingsDueReminder(ctx, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int32]bool{}
+	for _, b := range due {
+		got[b.ID] = true
+	}
+	if got[free.ID] {
+		t.Fatalf("free booking %d is due a reminder; secret-link bookings send no email", free.ID)
+	}
+	if !got[paid.ID] {
+		t.Fatalf("paid booking %d missing from reminders (got %v)", paid.ID, got)
 	}
 }
 
