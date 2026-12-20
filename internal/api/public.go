@@ -512,6 +512,13 @@ func (s *Server) handleCreateBooking(w http.ResponseWriter, r *http.Request) {
 	if linkMode {
 		valOpts = bookingValidationOpts{bypassLeadTime: true, anyHours: settings.SecretLinkAnyHours}
 	} else {
+		// No valid token means the paid flow, which needs a setup intent. An
+		// invalid token with no setup intent is rejected here without a Stripe
+		// call, matching the paid flow's "card not confirmed" for bad intents.
+		if req.SetupIntentID == "" {
+			s.writeError(w, r, http.StatusBadRequest, "card not confirmed", nil)
+			return
+		}
 		pmID, err = s.stripe.GetPaymentMethodFromSetupIntent(req.SetupIntentID)
 		if err != nil {
 			s.writeError(w, r, http.StatusBadRequest, "card not confirmed", err)

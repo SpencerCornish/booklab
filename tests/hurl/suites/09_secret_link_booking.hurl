@@ -146,21 +146,27 @@ POST {{base_url}}/api/bookings
 {"setup_intent_id": "{{canary_setup_intent}}", "name": "Paid Canary", "email": "canary.secret@example.com", "start_time": "2030-03-15T18:00:00Z", "end_time": "2030-03-15T20:00:00Z"}
 HTTP 201
 
+# Mailpit search replies carry two counts: messages_count is the number of
+# matches, total is the whole mailbox. The canary sends its customer
+# confirmation before its staff notice, so once the staff notice lands the
+# mailbox must hold exactly those two messages and nothing from the free
+# bookings above.
 GET {{mailpit_url}}/api/v1/search?query=to:staff.secret@example.com
 [Options]
 retry: 30
 retry-interval: 500ms
 HTTP 200
 [Asserts]
-jsonpath "$.total" >= 1
+jsonpath "$.messages_count" >= 1
 
 GET {{mailpit_url}}/api/v1/search?query=to:staff.secret@example.com
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 1
+jsonpath "$.messages_count" == 1
 jsonpath "$.messages[0].Subject" == "New Booking – The Space"
+jsonpath "$.total" == 2
 
 GET {{mailpit_url}}/api/v1/search?query=to:artist.secret@example.com
 HTTP 200
 [Asserts]
-jsonpath "$.total" == 0
+jsonpath "$.messages_count" == 0

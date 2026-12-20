@@ -165,7 +165,7 @@ Covered by the e-ink display feature (PR #8); see `docs/eink-display.md`.
 | Free create with a bogus token | 400 "card not confirmed" | An invalid token is just the paid flow without a card — the fake mirrors real-Stripe rejection |
 | Admin list shows the free booking | `via_secret_link: true`, `stripe_payment_method_id: null` | `bookingToAdmin` exposes the marker the UI badges on |
 | Mark free booking completed | 200 (no payment method required) | `handleAdminUpdateBooking` only demands a PM for non-link bookings |
-| Charge the free booking | 400 `"free studio booking cannot be charged"`, row stays `completed` | Nil-PM guard **before** the claim — never a 500/panic, never a stranded `charging` row |
+| Charge the free booking | 400 `"free studio booking cannot be charged"`, row stays `completed` | `via_secret_link` guard **before** the claim — never a 500/panic, never a stranded `charging` row; paid bookings skip it and keep the claim's 409 for ineligible rows |
 | Cancel a free booking via its token | 200 `cancelled` | Same cancel path as paid bookings; nothing to detach in Stripe |
 | No email for free bookings | After create, admin complete, and cancel of free bookings, a paid canary booking's staff notice is the **only** message in the staff inbox, and the artist inbox is empty | Repo owner decision: link bookings exist for analytics and to block the calendar, so they send no confirmation, staff, reminder, completion, or cancellation email. The canary proves mail is flowing, so the absence is real rather than slow delivery |
 

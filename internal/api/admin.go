@@ -443,9 +443,9 @@ func (s *Server) handleAdminChargeBooking(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Free bookings (secret link, or any booking with no payment method) have
-	// nothing to charge: reject before claiming so the row is never left in
-	// the charging state, and before any pointer dereference that would panic.
+	// Free secret-link bookings have nothing to charge: reject them up front
+	// with a clear message. Paid bookings fall through to the claim unchanged,
+	// which already refuses rows without a payment method (409).
 	existing, err := s.queries.GetBookingByID(r.Context(), id)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -455,7 +455,7 @@ func (s *Server) handleAdminChargeBooking(w http.ResponseWriter, r *http.Request
 		s.writeError(w, r, http.StatusInternalServerError, "failed to load booking", err)
 		return
 	}
-	if existing.ViaSecretLink || existing.StripePaymentMethodID == nil {
+	if existing.ViaSecretLink {
 		s.writeError(w, r, http.StatusBadRequest, "free studio booking cannot be charged", nil)
 		return
 	}
