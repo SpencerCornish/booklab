@@ -326,7 +326,14 @@ func TestDisplay_adminPreviewAndDelete(t *testing.T) {
 	ctx := context.Background()
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	for _, start := range []time.Time{today.Add(15 * time.Hour), today.Add(34 * time.Hour)} {
-		if _, err := e.q.CreateBooking(ctx, "Pat Doe", "pat@example.com", nil, start, start.Add(time.Hour), "si_"+start.Format("0102"), "pm_x", nil); err != nil {
+		if _, err := e.q.CreateBooking(ctx, db.CreateBookingParams{
+			Name:            "Pat Doe",
+			Email:           "pat@example.com",
+			Start:           start,
+			End:             start.Add(time.Hour),
+			SetupIntentID:   strptr("si_" + start.Format("0102")),
+			PaymentMethodID: strptr("pm_x"),
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -36,6 +36,22 @@ export interface PublicSettings {
   new_user_gate?: NewUserGate | null
 }
 
+export interface SecretLinkSettings {
+  enabled: boolean
+  allow_outside_hours: boolean
+  // Read-only: issued by the enable-time bootstrap / rotate endpoint. The
+  // settings PUT must not send them back (the server's JSON decoder is strict).
+  token?: string | null
+  url?: string | null
+}
+
+/** GET /api/secret-link/verify — valid is false for disabled/mismatched tokens. */
+export interface SecretLinkVerifyResponse {
+  valid: boolean
+  resource_name?: string
+  any_hours?: boolean
+}
+
 export interface Settings extends PublicSettings {
   reminder_hours_before: number
   notification_emails: string
@@ -43,6 +59,7 @@ export interface Settings extends PublicSettings {
   terms_content: string
   privacy_content: string
   new_user_gate: NewUserGateAdmin | null
+  secret_link: SecretLinkSettings | null
   display_refresh_minutes: number
   display_free_headline: string
   display_free_preopen_headline: string
@@ -115,6 +132,7 @@ export interface BookingAdmin extends BookingPublic {
   charge_attempts?: number
   last_charge_error?: string
   is_new_user?: boolean | null
+  via_secret_link?: boolean
 }
 
 export interface PrepareBookingResponse {

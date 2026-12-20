@@ -59,7 +59,7 @@ func (s *Server) slogRequestLogger(next http.Handler) http.Handler {
 		}
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"status", status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"remote_addr", r.RemoteAddr,
@@ -79,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   s.cfg.AllowedCORSOrigins(),
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Secret-Token"},
 		AllowCredentials: true,
 	}))
 
@@ -90,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/settings/public", s.handleGetPublicSettings)
 		r.Get("/terms", s.handleGetTerms)
 		r.Get("/privacy", s.handleGetPrivacy)
+		r.Get("/secret-link/verify", s.handleSecretLinkVerify)
 		r.Get("/availability", s.handleGetAvailability)
 		r.Get("/availability/days", s.handleGetAvailableDays)
 		r.Post("/bookings/prepare", s.handlePrepareBooking)
@@ -121,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/admin/settings", s.handleAdminGetSettings)
 			r.Put("/admin/settings", s.handleAdminUpdateSettings)
 			r.Get("/admin/insights", s.handleAdminGetInsights)
+			r.Post("/admin/secret-link/rotate", s.handleAdminRotateSecretLink)
 			r.Get("/admin/users", s.handleAdminListUsers)
 			r.Post("/admin/users", s.handleAdminCreateUser)
 			r.Put("/admin/users/me/password", s.handleAdminChangePassword)
@@ -144,7 +146,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	if s.webFS == nil {
-		s.logger.Warn("spa_not_available", "path", r.URL.Path)
+		s.logger.Warn("spa_not_available", "path", logPath(r.URL.Path))
 		http.Error(w, "frontend not built", http.StatusServiceUnavailable)
 		return
 	}

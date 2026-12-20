@@ -365,7 +365,10 @@ func (s *Server) handleAdminUpdateBooking(w http.ResponseWriter, r *http.Request
 				s.writeError(w, r, http.StatusInternalServerError, "failed to load booking", gerr)
 				return
 			}
-			if existing.StripePaymentMethodID == nil || *existing.StripePaymentMethodID == "" {
+			// Free secret-link bookings have no payment method by design;
+			// only paid bookings require one on file before completing.
+			if !existing.ViaSecretLink &&
+				(existing.StripePaymentMethodID == nil || *existing.StripePaymentMethodID == "") {
 				s.writeError(w, r, http.StatusBadRequest, "cannot mark booking completed without a payment method on file", nil)
 				return
 			}
@@ -385,8 +388,9 @@ func (s *Server) handleAdminUpdateBooking(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Send staff completion notification when a booking is marked done
-	if req.Status != nil && *req.Status == db.BookingStatusCompleted {
+	// Send staff completion notification when a booking is marked done.
+	// Secret-link bookings send no email at any point in their lifecycle.
+	if req.Status != nil && *req.Status == db.BookingStatusCompleted && !booking.ViaSecretLink {
 		go func() {
 			settings, err := s.queries.GetSettings(context.Background())
 			if err != nil || settings.NotificationEmails == "" {
@@ -436,6 +440,23 @@ func (s *Server) handleAdminChargeBooking(w http.ResponseWriter, r *http.Request
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		s.writeError(w, r, http.StatusBadRequest, "invalid request body", err)
+		return
+	}
+
+	// Free secret-link bookings have nothing to charge: reject them up front
+	// with a clear message. Paid bookings fall through to the claim unchanged,
+	// which already refuses rows without a payment method (409).
+	existing, err := s.queries.GetBookingByID(r.Context(), id)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			s.writeError(w, r, http.StatusNotFound, "booking not found", err)
+			return
+		}
+		s.writeError(w, r, http.StatusInternalServerError, "failed to load booking", err)
+		return
+	}
+	if existing.ViaSecretLink {
+		s.writeError(w, r, http.StatusBadRequest, "free studio booking cannot be charged", nil)
 		return
 	}
 
@@ -554,7 +575,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, r, http.StatusInternalServerError, "failed to load settings", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, settingsToMap(settings))
+	writeJSON(w, http.StatusOK, settingsToMap(settings, s.cfg.AppURL))
 }
 
 func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
@@ -582,6 +603,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		// Raw so an absent field (leave unchanged) can be told apart from null (clear the window).
 		NewCustomerRestriction json.RawMessage   `json:"new_customer_restriction"`
 		NewUserGate            *adminNewUserGate `json:"new_user_gate"`
+		SecretLink             *adminSecretLink  `json:"secret_link"`
 	}
 	if !s.readJSONRequest(w, r, &req) {
 		return
@@ -657,13 +679,43 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		params.NewUserGateQuestion = &question
 		params.NewUserGateSchedule = &schedule
 	}
+	if req.SecretLink != nil {
+		params.SecretLinkEnabled = &req.SecretLink.Enabled
+		params.SecretLinkAnyHours = &req.SecretLink.AllowOutsideHours
+	}
 
 	settings, err := s.queries.UpdateSettings(r.Context(), params)
 	if err != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "failed to update settings", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, settingsToMap(settings))
+
+	// Turning the link off revokes it: the token is cleared so re-enabling
+	// issues a fresh link instead of reviving one that may have leaked.
+	if !settings.SecretLinkEnabled && settings.SecretLinkToken != nil {
+		settings, err = s.queries.SetSecretLinkToken(r.Context(), "")
+		if err != nil {
+			s.writeError(w, r, http.StatusInternalServerError, "failed to revoke token", err)
+			return
+		}
+	}
+
+	// Enabling the link with no token issued yet bootstraps one, so the
+	// settings response always carries a working URL once enabled. Rotations
+	// stay explicit via /admin/secret-link/rotate.
+	if settings.SecretLinkEnabled && (settings.SecretLinkToken == nil || *settings.SecretLinkToken == "") {
+		token, err := generateSecretLinkToken()
+		if err != nil {
+			s.writeError(w, r, http.StatusInternalServerError, "failed to generate token", err)
+			return
+		}
+		settings, err = s.queries.SetSecretLinkToken(r.Context(), token)
+		if err != nil {
+			s.writeError(w, r, http.StatusInternalServerError, "failed to save token", err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, settingsToMap(settings, s.cfg.AppURL))
 }
 
 func (s *Server) handleAdminListClosures(w http.ResponseWriter, r *http.Request) {
@@ -770,7 +822,7 @@ func parseID(r *http.Request) (int32, error) {
 	return int32(id), err
 }
 
-func settingsToMap(s *db.Settings) map[string]any {
+func settingsToMap(s *db.Settings, appURL string) map[string]any {
 	return map[string]any{
 		"resource_name":                 s.ResourceName,
 		"hourly_rate_cents":             s.HourlyRateCents,
@@ -789,12 +841,29 @@ func settingsToMap(s *db.Settings) map[string]any {
 		"privacy_content":               s.PrivacyContent,
 		"new_customer_restriction":      newCustomerRestrictionToMap(s),
 		"new_user_gate":                 newUserGateToMap(s),
+		"secret_link":                   secretLinkToMap(s, appURL),
 		"display_refresh_minutes":       s.DisplayRefreshMinutes,
 		"display_free_headline":         s.DisplayFreeHeadline,
 		"display_free_preopen_headline": s.DisplayFreePreopenHeadline,
 		"display_free_note":             s.DisplayFreeNote,
 		"display_free_messages":         s.DisplayFreeMessages,
 	}
+}
+
+// secretLinkToMap returns the admin-only secret-link state. It must never be
+// included in the public settings payload — the link's existence is private.
+func secretLinkToMap(s *db.Settings, appURL string) map[string]any {
+	m := map[string]any{
+		"enabled":             s.SecretLinkEnabled,
+		"allow_outside_hours": s.SecretLinkAnyHours,
+		"token":               nil,
+		"url":                 nil,
+	}
+	if s.SecretLinkToken != nil && *s.SecretLinkToken != "" {
+		m["token"] = *s.SecretLinkToken
+		m["url"] = appURL + secretLinkURLPath + *s.SecretLinkToken
+	}
+	return m
 }
 
 // Limits for the free-day door-sign text. The panel is 800px wide, so long
@@ -877,6 +946,14 @@ type adminNewUserGate struct {
 	Enabled  bool               `json:"enabled"`
 	Question string             `json:"question"`
 	Schedule []db.NewUserWindow `json:"schedule"`
+}
+
+// adminSecretLink is the settings payload for the secret booking link. The
+// token itself is never accepted here — it is issued by the rotate endpoint
+// (and bootstrapped on first enable) so client input cannot choose it.
+type adminSecretLink struct {
+	Enabled           bool `json:"enabled"`
+	AllowOutsideHours bool `json:"allow_outside_hours"`
 }
 
 // parseNewUserGateSchedule validates the weekly trainer schedule: weekdays
