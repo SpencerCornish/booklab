@@ -140,8 +140,9 @@ understands.
 ### Shutdown
 
 On `SIGTERM`: stop accepting connections, drain in-flight HTTP requests (about 10s), cancel background workers and wait
-for the current unit of work to finish. Background work must be safe to stop mid-run and pick up again on the next
-start (claim rows, use idempotency keys).
+for the current unit of work to finish. In Go, `ListenAndServe` returns as soon as `Shutdown` starts, so `main` has to
+wait for `Shutdown` and the workers to return before it exits. Background work must be safe to stop mid-run and pick up
+again on the next start (claim rows, use idempotency keys).
 
 ### Production compose shape
 
@@ -263,21 +264,21 @@ recover:
 ### `scripts/deploy.sh` (in each repo, reviewed like code)
 
 Run from the deployment directory on the server. Usage: `scripts/deploy.sh [--no-backup-check]` (`--resume` is
-used internally by step 3).
+used internally by step 4).
 
 Compose files come from `COMPOSE_FILE` if it's set. Otherwise the script uses `docker-compose.prod.yml`, plus
 `docker-compose.local.yml` if it exists. The script never sends notifications itself; see the run report below.
 
 1. **Pull** `${APP_IMAGE}:stable` and read its `revision` label → `NEW`.
 2. **Compare** with `deploy/state/current` → `CUR`. If they match, record "up to date" and exit 0.
-3. **Sync the checkout** so the compose file and scripts match the image: `git fetch`, `git checkout --detach $NEW`,
+3. **Check the backup.** Unless `--no-backup-check` is given, require a file matching `$BACKUP_GLOB` modified within
+   the last 2 hours. Otherwise exit 1 with "run the backup first". The scheduled run puts the backup in front, so this
+   only catches manual runs.
+4. **Sync the checkout** so the compose file and scripts match the image: `git fetch`, `git checkout --detach $NEW`,
    then `exec` the new `scripts/deploy.sh --resume $NEW`. That way a change to the script or compose file ships with
    the image it belongs to. The working tree must be clean (otherwise exit 1). Server-specific changes therefore live
    only in gitignored files (`.env`, `docker-compose.local.yml`), never as edits or stashes on tracked files.
    On rollback (step 9), check out `$CUR` again before restarting the previous image.
-4. **Check the backup.** Unless `--no-backup-check` is given, require a file matching `$BACKUP_GLOB` modified within
-   the last 2 hours. Otherwise exit 1 with "run the backup first". The scheduled run puts the backup in front, so this
-   only catches manual runs.
 5. **Record the schema version** (`version` and `dirty` from `schema_migrations`, read with `psql` inside the `db`
    container) → `SCHEMA_FROM`.
 6. **Start** the new image: `APP_TAG=$NEW docker compose up -d app`. It applies any pending migrations on startup.
@@ -297,7 +298,8 @@ All output is timestamped lines on stdout. The script is POSIX `sh` plus `docker
 `shellcheck` in CI.
 
 **First deploy and manual deploys:** run the script by hand. `deploy/state/` is created on the first run and is
-gitignored.
+gitignored. On the first run there is no `CUR`, so there is nothing to roll back to: if the new image fails, the script
+exits 3 and leaves it to the person running it.
 
 ### Run report
 
